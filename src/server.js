@@ -1,0 +1,98 @@
+// One HTTP server: public vendor API (/api, API-key protected) + admin console (/admin, password protected).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createHub, HubError } from './hub.js';
+import { createAuth } from './auth.js';
+import { createKeys } from './keys.js';
+import { createAdmin } from './admin.js';
+import { writeEnvVar } from './envfile.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC = path.join(ROOT, 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const SECURITY = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+};
+
+export function createServer({
+  hub = createHub(), env = process.env,
+  keys = createKeys({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'api-keys.json') }),
+  envFile = env.ENV_FILE || path.join(ROOT, '.env'),
+} = {}) {
+  const auth = createAuth({ password: env.ADMIN_PASSWORD });
+  const admin = createAdmin({ hub, auth, keys, env, savePassword: (pw) => { if (envFile) writeEnvVar(envFile, 'ADMIN_PASSWORD', pw); env.ADMIN_PASSWORD = pw; } });
+  const origins = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+
+  const send = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY, ...headers }); res.end(JSON.stringify(body)); };
+  const tokenOf = (req) => req.headers['x-api-key'] || (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+  const legacyOk = (t) => { if (!env.DIACROWN_API_KEY || !t) return false; const a = Buffer.from(String(t)), b = Buffer.from(env.DIACROWN_API_KEY); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+
+  function serveStatic(res, file) {
+    try { const body = fs.readFileSync(path.join(PUBLIC, file)); res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', ...SECURITY }); res.end(body); }
+    catch { send(res, 404, { error: 'not_found' }); }
+  }
+
+  const handle = async (req, res) => {
+    let url;
+    try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'bad_request', message: 'Malformed URL' }); }
+    if (req.headers['x-forwarded-proto'] === 'https' || env.COOKIE_SECURE === '1' || /^https:/i.test(env.PUBLIC_BASE_URL ?? '')) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    if (url.pathname === '/') { res.writeHead(302, { Location: '/admin/' }); return res.end(); }
+    if (url.pathname === '/health') return send(res, 200, { ok: true });
+    if (url.pathname.startsWith('/admin/api/')) { for (const [k, v] of Object.entries(SECURITY)) res.setHeader(k, v); return admin(req, res, url); }
+    if (url.pathname === '/admin' || url.pathname === '/admin/') return serveStatic(res, 'index.html');
+    if (/^\/admin\/(app\.js|style\.css)$/.test(url.pathname)) return serveStatic(res, url.pathname.slice(7));
+
+    // ---- public vendor API ----
+    const cors = {};
+    if (origins.includes(req.headers.origin)) { cors['Access-Control-Allow-Origin'] = req.headers.origin; cors.Vary = 'Origin'; cors['Access-Control-Allow-Headers'] = 'x-api-key, authorization'; }
+    if (req.method === 'OPTIONS') return send(res, 204, {}, cors);
+    if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' }, cors);
+    try {
+      let m;
+      const vendor = (m = url.pathname.match(/^\/api\/(?:stock|suppliers)\/([\w-]+)$/)) ? m[1] : null;
+      let scope = ['*'];
+      if (url.pathname.startsWith('/api/')) {
+        const t = tokenOf(req);
+        if (!legacyOk(t)) {
+          const rec = keys.lookup(t);
+          if (!rec) {
+            const none = !keys.count() && !env.DIACROWN_API_KEY;
+            return send(res, 401, { error: 'unauthorized', message: none ? 'No API keys exist yet - create one in the admin console' : 'A valid x-api-key header is required' }, cors);
+          }
+          if (vendor && !keys.allows(rec, vendor)) return send(res, 403, { error: 'forbidden', message: 'This API key is not allowed to access that vendor' }, cors);
+          scope = rec.vendors;
+        }
+      }
+      const publicInfo = ({ id, name, status, lastFetch }) => ({ id, name, status, lastFetch, stock: `/api/stock/${id}` });
+      if (url.pathname === '/api/suppliers') return send(res, 200, { suppliers: hub.list().filter((v) => scope.includes('*') || scope.includes(v.id)).map(publicInfo) }, cors);
+      if (vendor && url.pathname.startsWith('/api/suppliers/')) return send(res, 200, publicInfo(hub.summary(hub.get(vendor))), cors);
+      if (vendor && url.pathname.startsWith('/api/stock/')) {
+        const snap = await hub.getStock(vendor, { force: url.searchParams.get('refresh') === '1' });
+        const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '100', 10) || 100, 1), 1000);
+        const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
+        const { items, rawFields, reason, ...meta } = snap; // `reason` (upstream error detail) is for the admin console only
+        return send(res, 200, { ...meta, limit, offset, items: items.slice(offset, offset + limit) }, cors);
+      }
+      return send(res, 404, { error: 'not_found' }, cors);
+    } catch (e) {
+      // Never reveal upstream URLs, credential names or vendor error bodies to API-key holders: details live in the admin activity log.
+      if (e instanceof HubError && ['unknown_supplier', 'vendor_disabled', 'invalid'].includes(e.code)) return send(res, e.status, { error: e.code, message: e.message }, cors);
+      if (e instanceof HubError && e.code === 'missing_credentials') return send(res, 503, { error: 'vendor_unavailable', message: 'This vendor is not configured yet' }, cors);
+      return send(res, 502, { error: 'upstream_error', message: 'The vendor could not be reached or returned an error. Please try again later.' }, cors);
+    }
+  };
+
+  // Last line of defence: whatever goes wrong inside a handler becomes a 500, never a dead process.
+  return http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      console.error('Request failed:', e);
+      if (!res.headersSent) { try { send(res, 500, { error: 'internal_error', message: 'Unexpected server error' }); } catch { res.destroy(); } }
+      else res.end();
+    });
+  });
+}
+

@@ -1,0 +1,41 @@
+{
+  "id": "akarsh-exports",
+  "name": "Akarsh Exports",
+  "status": "unverified",
+  "protocol": "soap-1.1",
+  "endpoint": "http://akarshexports.com/GetStock.asmx",
+  "wsdl": "http://akarshexports.com/GetStock.asmx?WSDL",
+  "soap": {
+    "namespace": "http://tempuri.org/",
+    "operation": "GetWebStock",
+    "soapAction": "http://tempuri.org/GetWebStock",
+    "resultElement": "GetWebStockResult",
+    "pingOperation": "HelloWorld"
+  },
+  "params": [
+    {
+      "name": "username",
+      "env": "AKARSH_USERNAME",
+      "envAlt": [
+        "AKARSH_USERNAME_ALT"
+      ]
+    },
+    {
+      "name": "password",
+      "env": "AKARSH_PASSWORD"
+    }
+  ],
+  "response": {
+    "recordPath": null
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 180,
+  "notes": [
+    "Two possible usernames were supplied; the second is stored as AKARSH_USERNAME_ALT. Auto-setup tries both and keeps the one that works.",
+    "namespace, soapAction and parameter names are ASMX defaults/guesses - auto-setup corrects them from the live WSDL.",
+    "Response layout is not documented by the supplier; auto-setup detects the format and suggests a fieldMap."
+  ]
+}

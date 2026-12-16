@@ -1,0 +1,34 @@
+{
+  "id": "REPLACE-with-folder-name",
+  "name": "Supplier display name",
+  "status": "unverified",
+  "protocol": "soap-1.1",
+  "endpoint": "https://supplier.example.com/Service.asmx",
+  "wsdl": "https://supplier.example.com/Service.asmx?WSDL",
+  "soap": {
+    "namespace": "http://tempuri.org/",
+    "operation": "GetStockOperationName",
+    "soapAction": "http://tempuri.org/GetStockOperationName",
+    "resultElement": "GetStockOperationNameResult",
+    "pingOperation": "HelloWorld"
+  },
+  "params": [
+    {
+      "name": "username",
+      "env": "SUPPLIER_USERNAME"
+    },
+    {
+      "name": "password",
+      "env": "SUPPLIER_PASSWORD"
+    }
+  ],
+  "response": {
+    "recordPath": null
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 120,
+  "notes": []
+}

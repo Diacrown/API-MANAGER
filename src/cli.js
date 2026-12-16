@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHub } from './hub.js';
+import { createServer } from './server.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+{ // process.loadEnvFile needs Node 20.12+; without it .env would be silently ignored
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  if (maj < 20 || (maj === 20 && min < 12)) { console.error(`Node.js ${process.versions.node} is too old. Please install the current LTS (20.12 or newer) from https://nodejs.org/en/download`); process.exit(1); }
+}
+process.on('unhandledRejection', (e) => console.error('Unexpected error (the hub keeps running):', e));
+try { process.loadEnvFile(process.env.ENV_FILE || path.join(ROOT, '.env')); } catch {}
+
+const [cmd, ...rest] = process.argv.slice(2);
+const flags = new Set(rest.filter((a) => a.startsWith('--')));
+const arg = rest.find((a) => !a.startsWith('--'));
+const hub = createHub();
+
+const usage = `Usage: node src/cli.js <command>
+  list                       all suppliers + whether their credentials are set
+  inspect <id>               read the supplier WSDL: namespace, SOAPAction, exact parameter names
+  fetch <id> [--refresh] [--raw] [--limit=N]
+                             fetch stock (cached). --raw saves the untouched supplier response to data/raw/
+  serve [--open]             start the admin console + vendor API (--open also opens your browser)
+  docs                       regenerate docs/SUPPLIERS.md`;
+
+try {
+  if (cmd === 'list') {
+    console.table(hub.list().map((s) => ({ id: s.id, name: s.name, status: s.status, https: s.https, creds: s.credentials.every((c) => c.set) ? 'set' : 'MISSING' })));
+  } else if (cmd === 'inspect' && arg) {
+    console.log(JSON.stringify(await hub.inspect(arg), null, 2));
+  } else if (cmd === 'fetch' && arg) {
+    if (flags.has('--raw')) {
+      const raw = await hub.fetchRaw(arg);
+      fs.mkdirSync(path.join(ROOT, 'data', 'raw'), { recursive: true });
+      const file = path.join(ROOT, 'data', 'raw', `${arg}-${new Date().toISOString().replace(/[:.]/g, '-')}.${typeof raw === 'string' ? 'txt' : 'json'}`);
+      fs.writeFileSync(file, typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2));
+      console.log(`Saved raw response (${fs.statSync(file).size} bytes) -> ${file}`);
+    } else {
+      const limit = Number(rest.find((a) => a.startsWith('--limit='))?.split('=')[1] ?? 5);
+      const { items, ...meta } = await hub.getStock(arg, { force: flags.has('--refresh') });
+      console.log(JSON.stringify(meta, null, 2));
+      console.log(`First ${Math.min(limit, items.length)} of ${items.length} items:`);
+      console.log(JSON.stringify(items.slice(0, limit), null, 2));
+    }
+  } else if (cmd === 'serve') {
+    const { writeEnvVar } = await import('./envfile.js');
+    const crypto = await import('node:crypto');
+    const { spawn } = await import('node:child_process');
+    const port = Number(process.env.PORT ?? 8787), host = process.env.HOST ?? '127.0.0.1';
+    const local = ['127.0.0.1', 'localhost', '::1'].includes(host);
+    const url = `http://${local ? 'localhost' : host}:${port}/admin/`;
+    const openBrowser = () => {
+      if (!flags.has('--open')) return;
+      const [c, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+      try { spawn(c, a, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch {}
+    };
+    if (!process.env.ADMIN_PASSWORD && (!local || process.env.PUBLIC_BASE_URL)) {
+      // Public interface: never leave setup open to strangers - generate a password instead.
+      const pw = crypto.randomBytes(12).toString('base64url');
+      process.env.ADMIN_PASSWORD = pw;
+      try { writeEnvVar(process.env.ENV_FILE || path.join(ROOT, '.env'), 'ADMIN_PASSWORD', pw); } catch {}
+      console.log(`No ADMIN_PASSWORD was set - generated one and saved it to .env:\n  ${pw}\n`);
+    }
+    const srv = createServer({ hub });
+    srv.on('error', async (e) => {
+      if (e.code !== 'EADDRINUSE') { console.error(`Error: ${e.message}`); process.exitCode = 1; return; }
+      const mine = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json()).then((j) => j?.ok === true, () => false);
+      if (mine) { console.log(`Diacrown Stock Hub is already running: ${url}`); openBrowser(); process.exitCode = 0; }
+      else { console.error(`Port ${port} is used by another program. Close it, or choose another port by adding PORT=8788 to the .env file.`); process.exitCode = 1; }
+    });
+    srv.listen(port, host, () => {
+      console.log(`Diacrown Stock Hub is running\n  Admin console : ${url}\n  Vendor API    : http://${local ? 'localhost' : host}:${port}/api/stock/<vendor-id>   (needs an API key created in the console)\n\nKeep this window open - closing it stops the hub.`);
+      if (!process.env.ADMIN_PASSWORD) console.log('\nFirst run: the browser will ask you to choose an admin password.');
+      if (!local) console.log('NOTE: listening on a public interface - put HTTPS (a reverse proxy) in front of this.');
+      openBrowser();
+    });
+  } else if (cmd === 'docs') {
+    const rows = hub.list().map((s) => `| ${s.name} | \`${s.id}\` | ${s.status} | ${s.protocol} | ${s.https ? 'https' : '**http (insecure)**'} | [API.md](../${s.docs}) |`);
+    fs.writeFileSync(path.join(ROOT, 'docs', 'SUPPLIERS.md'),
+      `# Supplier index\n\n_Generated by \`node src/cli.js docs\` from each \`suppliers/*/supplier.json\`. Do not edit by hand._\n\n` +
+      `| Supplier | id | Status | Protocol | Transport | Docs |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n`);
+    console.log('Wrote docs/SUPPLIERS.md');
+  } else {
+    console.log(usage);
+    process.exitCode = cmd ? 1 : 0;
+  }
+} catch (e) {
+  console.error(`Error: ${e.message}`);
+  process.exitCode = 1;
+}

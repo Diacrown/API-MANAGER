@@ -1,0 +1,68 @@
+// A stand-in REST vendor for tests and `npm run demo`. All credentials here are fake. NOT a real vendor.
+import http from 'node:http';
+
+export const FAKE = { token: 'demo-token', apiKey: 'demo-key', user: 'demo-user', pass: 'demo-pass' };
+const SHAPES = ['Round', 'Oval', 'Pear', 'Cushion'];
+
+export const makeRows = (n) => Array.from({ length: n }, (_, i) => ({
+  stock_no: `RG${1000 + i}`, shape: SHAPES[i % 4], weight: +(0.5 + (i % 30) / 10).toFixed(2), colour: 'DEFGH'[i % 5], purity: ['VS1', 'VS2', 'SI1'][i % 3],
+  price: 1500 + (i % 50) * 40, city: ['Mumbai', 'Surat'][i % 2],
+}));
+
+export function startRestMock({ port = 0, rows = 120, pageSize = 50 } = {}) {
+  const all = makeRows(rows);
+  const stats = { calls: 0, last: null, paths: [] };
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    stats.calls++; stats.paths.push(req.url); stats.last = { headers: req.headers, url: req.url };
+    const json = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const basic = Buffer.from(`${FAKE.user}:${FAKE.pass}`).toString('base64');
+    const authed = req.headers.authorization === `Bearer ${FAKE.token}` || req.headers['x-api-key'] === FAKE.apiKey
+      || u.searchParams.get('apikey') === FAKE.apiKey || req.headers.authorization === `Basic ${basic}`;
+    const slice = (start, size) => all.slice(start, start + size);
+    const path = u.pathname;
+
+    if (path === '/v1/html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<!DOCTYPE html><html><body>Please log in</body></html>'); }
+    if (path === '/v1/redirect-away') { res.writeHead(302, { Location: 'http://evil.invalid/steal' }); return res.end(); }
+    if (path === '/v1/redirect-same') { res.writeHead(301, { Location: '/v1/page' }); return res.end(); }
+    if (path === '/v1/login' && req.method === 'POST') {
+      let b = ''; req.on('data', (c) => (b += c)); return req.on('end', () => {
+        let j = {}; try { j = JSON.parse(b); } catch { j = Object.fromEntries(new URLSearchParams(b)); }
+        if (j.user !== FAKE.user || j.password !== FAKE.pass || !String(req.headers['content-type']).includes('json')) return json(401, { error: 'bad login' });
+        json(200, { result: { stones: all.slice(0, 10) } });
+      });
+    }
+    if (!authed) return json(401, { error: 'unauthorized' });
+
+    if (path === '/v1/page') { // ?page=1&size=50 -> { data: [...] }
+      const size = Number(u.searchParams.get('size') ?? pageSize), page = Number(u.searchParams.get('page') ?? 1);
+      return json(200, { status: 'ok', data: slice((page - 1) * size, size) });
+    }
+    if (path === '/v1/ignores-page') return json(200, { data: slice(0, pageSize) }); // vendor that ignores ?page=
+    if (path === '/v1/offset') {
+      const limit = Number(u.searchParams.get('limit') ?? pageSize), offset = Number(u.searchParams.get('offset') ?? 0);
+      return json(200, { total: all.length, rows: slice(offset, limit) });
+    }
+    if (path === '/v1/next') { // relative next link
+      const from = Number(u.searchParams.get('from') ?? 0), rows = slice(from, pageSize);
+      return json(200, { items: rows, meta: { next: from + pageSize < all.length ? `/v1/next?from=${from + pageSize}` : null } });
+    }
+    if (path === '/v1/next-evil') return json(200, { items: slice(0, 5), meta: { next: 'http://evil.invalid/steal' } });
+    if (path === '/v1/cursor') {
+      const c = Number(u.searchParams.get('cursor') ?? 0), rows = slice(c, pageSize);
+      return json(200, { items: rows, nextCursor: c + pageSize < all.length ? String(c + pageSize) : null });
+    }
+    if (path === '/v1/csv') {
+      res.writeHead(200, { 'Content-Type': 'text/csv' });
+      return res.end(['stock_no,shape,weight', ...all.slice(0, 30).map((r) => `${r.stock_no},${r.shape},${r.weight}`)].join('\n'));
+    }
+    if (path === '/v1/xml') {
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      return res.end(`<Stones>${all.slice(0, 12).map((r) => `<Stone><stock_no>${r.stock_no}</stock_no><shape>${r.shape}</shape></Stone>`).join('')}</Stones>`);
+    }
+    if (path === '/v1/array') return json(200, all.slice(0, 7));
+    if (path === '/v1/slow-fail') return json(500, { error: 'boom' });
+    return json(404, { error: 'not found' });
+  });
+  return new Promise((r) => srv.listen(port, '127.0.0.1', () => r({ srv, base: `http://127.0.0.1:${srv.address().port}`, stats, all })));
+}

@@ -1,0 +1,20 @@
+{
+  "id": "REPLACE-with-folder-name",
+  "name": "Vendor display name",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "https://vendor.example.com/api/v1/stock",
+  "rest": {
+    "method": "GET",
+    "auth": { "type": "bearer", "secret": { "env": "VENDOR_TOKEN", "envAlt": [] }, "prefix": "Bearer " },
+    "query": [{ "name": "format", "value": "json" }],
+    "headers": [],
+    "body": { "type": "none", "fields": [] },
+    "pagination": { "type": "page", "param": "page", "start": 1, "size": 100, "sizeParam": "per_page", "maxPages": 100 }
+  },
+  "response": { "recordPath": null },
+  "fieldMap": {},
+  "cache": { "ttlSeconds": 900 },
+  "timeoutSeconds": 120,
+  "notes": ["auth.type: none | bearer | basic | header | query. pagination.type: none | page | offset | next (+ nextPath, optional cursorParam)."]
+}

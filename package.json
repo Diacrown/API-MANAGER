@@ -1,0 +1,19 @@
+{
+  "name": "diacrown-stock-feeds",
+  "version": "0.1.0",
+  "description": "Diacrown registry + gateway for supplier stock APIs (one folder per supplier, one normalised JSON feed out).",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "suppliers": "node src/cli.js list",
+    "serve": "node src/cli.js serve",
+    "docs": "node src/cli.js docs",
+    "test": "node --test test/*.test.js",
+    "start": "node src/cli.js serve",
+    "demo": "node scripts/demo.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.0.0"
+  }
+}
