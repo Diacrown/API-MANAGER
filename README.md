@@ -79,6 +79,7 @@ or without Docker: `HOST=0.0.0.0 PORT=8787 npm start` under systemd/pm2. Then:
 | `ADMIN_PASSWORD` | console password. If empty, you choose it in the browser on first visit (only from the same computer); when `HOST` is not local or `PUBLIC_BASE_URL` is set, one is generated and printed at start instead. Set it explicitly behind a proxy |
 | `DIACROWN_API_KEY` | optional single legacy API key (normally create scoped keys in the console) |
 | `COOKIE_SECURE` | `1` forces the Secure flag on the login cookie (automatic when `PUBLIC_BASE_URL` starts with `https:`) |
+| `KEY_VAULT_SECRET` | optional long random text that protects the stored copies of API keys (keep it outside `data/`) |
 | `TRUST_PROXY` | `1` = trust `X-Forwarded-For` for the login throttle (only behind your own reverse proxy) |
 | `PUBLIC_BASE_URL` | public address shown in links |
 | `ALLOWED_ORIGINS` | CORS allow-list for the public API (comma-separated) |
@@ -100,7 +101,7 @@ CLI equivalents still exist: `node src/cli.js list | inspect <id> | fetch <id> [
 ## Security notes
 * Console: password login, 12 h signed HttpOnly SameSite=Strict cookie, 5-failure/15-min lockout, CSRF header on every write, strict CSP, no inline scripts.
 * Secrets are write-only through the UI and never appear in API responses, logs or the test console.
-* API keys are stored as SHA-256 hashes; the key is shown once.
+* API keys are checked against a SHA-256 hash. An encrypted copy (AES-256-GCM) is also kept so you can click **Show key** later; it asks for your admin password again. The encryption secret is a file beside the key list (`data/api-keys.json.secret`, owner-only, never committed) - anyone who copies the whole `data/` folder could read the keys, so treat backups of it like `.env`. For stronger protection set `KEY_VAULT_SECRET` (any long random text, kept outside `data/`). If you change or lose it, old keys can no longer be shown - create new ones.
 * The console can call any URL you configure for a vendor — keep the admin password private.
 * First-time password setup is accepted only from the same computer (loopback, no proxy headers) and only while no password exists; on a server (`HOST` other than localhost) a password is generated instead.
 * Tests: `npm test` (about 46 tests against mock SOAP and REST vendors).

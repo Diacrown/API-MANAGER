@@ -211,3 +211,91 @@ test('csv export: negative numbers stay numbers, formulas are neutralised, neste
   assert.match(line, /^-12\.5,/); assert.match(line, /'=1\+1/); assert.match(line, /"\{""x"":1\}"/); assert.match(line, /'-abc/);
   t.close();
 });
+
+test('key vault: a key can be shown again with the admin password; never listed, never stored in plain text', async () => {
+  const t = await boot(); await t.login(); await t.call('POST', '/admin/api/vendors', NEW(t.url)); await t.call('POST', '/admin/api/vendors/vend/autosetup');
+  const k = (await t.call('POST', '/admin/api/keys', { label: 'website' })).body;
+  const listed = (await t.call('GET', '/admin/api/keys')).body.keys;
+  assert.equal(listed[0].revealable, true);
+  assert.ok(!JSON.stringify(listed).includes(k.key) && !('enc' in listed[0]) && !('hash' in listed[0]), 'list never carries the key, its hash or the encrypted copy');
+  for (const f of fs.readdirSync(t.dir)) if (fs.statSync(path.join(t.dir, f)).isFile()) assert.ok(!fs.readFileSync(path.join(t.dir, f), 'utf8').includes(k.key), `${f} must not contain the plain key`);
+  // wrong password: 403 (not 401, which would sign the admin out) and the key is not returned
+  const bad = await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'nope' });
+  assert.equal(bad.status, 403); assert.ok(!JSON.stringify(bad.body).includes(k.key));
+  assert.equal((await t.call('GET', '/admin/api/keys')).status, 200, 'still signed in after a typo');
+  // right password: same key, and it really works on the public API
+  const ok = await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'pw-test' });
+  assert.equal(ok.status, 200); assert.equal(ok.body.key, k.key);
+  assert.equal((await fetch(`${t.base}/api/stock/vend?limit=1`, { headers: { 'x-api-key': ok.body.key } })).status, 200);
+  assert.ok(!JSON.stringify((await t.call('GET', '/admin/api/events')).body).includes(k.key), 'activity log never records the key');
+  assert.equal((await t.call('POST', '/admin/api/keys/does-not-exist/reveal', { password: 'pw-test' })).status, 404);
+  t.close();
+});
+
+test('key vault: keys without an encrypted copy say so; repeated wrong passwords are throttled', async () => {
+  const t = await boot(); await t.login();
+  const file = path.join(t.dir, 'keys.json');
+  fs.writeFileSync(file, JSON.stringify({ keys: [{ id: 'old1', label: 'old', vendors: ['*'], prefix: 'dk_aaaa', hash: 'x'.repeat(64), createdAt: new Date().toISOString(), lastUsedAt: null }] }));
+  const { createKeys } = await import('../src/keys.js');
+  const ks = createKeys({ file });
+  assert.equal(ks.list()[0].revealable, false);
+  assert.throws(() => ks.reveal('old1'), (e) => e.code === 'no_copy');
+  assert.equal(ks.reveal('missing'), null);
+  const k = (await t.call('POST', '/admin/api/keys', { label: 'x' })).body;
+  for (let i = 0; i < 5; i++) assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'wrong' + i })).status, 403);
+  assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'pw-test' })).status, 429, 'locked out even with the right password');
+  t.close();
+});
+
+test('key vault: a deleted secret file makes the key unrecoverable but does not break authentication', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-')); const file = path.join(dir, 'keys.json');
+  const { createKeys } = await import('../src/keys.js');
+  const ks = createKeys({ file }); const k = ks.create({ label: 'a' });
+  assert.equal(ks.reveal(k.id), k.key);
+  fs.unlinkSync(`${file}.secret`);
+  fs.writeFileSync(`${file}.secret`, 'ab'.repeat(32)); // a different secret
+  assert.throws(() => ks.reveal(k.id), (e) => e.code === 'no_copy');
+  assert.equal(ks.verify(k.key, 'any'), true);
+});
+
+test('key vault hardening: legacy hash-only keys still authenticate; swapped/truncated/corrupt copies fail; empty secret repairs; env secret works', async () => {
+  const { createKeys } = await import('../src/keys.js');
+  const crypto = await import('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv2-')); const file = path.join(dir, 'keys.json');
+  // legacy record (hash only) with a REAL hash still verifies and cannot be revealed
+  const token = 'dk_' + 'a'.repeat(48);
+  fs.writeFileSync(file, JSON.stringify({ keys: [{ id: 'legacy', label: 'old', vendors: ['*'], prefix: 'dk_aaaa', hash: crypto.createHash('sha256').update(token).digest('hex'), createdAt: new Date().toISOString(), lastUsedAt: null }] }));
+  const ks = createKeys({ file });
+  assert.equal(ks.verify(token, 'any'), true); assert.throws(() => ks.reveal('legacy'), (e) => e.code === 'no_copy');
+  // empty (corrupt) secret file is repaired for the next key instead of silently disabling reveal
+  fs.writeFileSync(`${file}.secret`, '');
+  const a = ks.create({ label: 'a' }); assert.equal(a.revealable, true); assert.equal(ks.reveal(a.id), a.key);
+  assert.equal(fs.readFileSync(`${file}.secret`, 'utf8').trim().length, 64);
+  // one record's copy moved onto another record is rejected (bound to the id)
+  const b = ks.create({ label: 'b' });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8')); const ea = data.keys.find((k) => k.id === a.id).enc;
+  data.keys.find((k) => k.id === b.id).enc = ea; fs.writeFileSync(file, JSON.stringify(data));
+  const ks2 = createKeys({ file }); assert.throws(() => ks2.reveal(b.id), (e) => e.code === 'no_copy'); assert.equal(ks2.reveal(a.id), a.key);
+  // truncated blob / short tag rejected
+  const short = Buffer.from(ea, 'base64'); data.keys.find((k) => k.id === a.id).enc = Buffer.concat([short.subarray(0, 12), short.subarray(12, 16), short.subarray(28)]).toString('base64');
+  fs.writeFileSync(file, JSON.stringify(data)); assert.throws(() => createKeys({ file }).reveal(a.id), (e) => e.code === 'no_copy');
+  // reveal never creates a secret file
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'kv3-')); const f3 = path.join(dir3, 'keys.json');
+  fs.writeFileSync(f3, JSON.stringify({ keys: [{ id: 'x', label: 'x', vendors: ['*'], prefix: 'dk_x', hash: 'h', enc: 'AAAA', createdAt: '', lastUsedAt: null }] }));
+  assert.throws(() => createKeys({ file: f3 }).reveal('x')); assert.ok(!fs.existsSync(`${f3}.secret`));
+  // KEY_VAULT_SECRET: no secret file is written, and a different secret cannot decrypt
+  const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'kv4-')); const f4 = path.join(dir4, 'keys.json');
+  const e1 = createKeys({ file: f4, vaultSecret: 'long-random-text' }); const k = e1.create({ label: 'e' });
+  assert.ok(!fs.existsSync(`${f4}.secret`)); assert.equal(createKeys({ file: f4, vaultSecret: 'long-random-text' }).reveal(k.id), k.key);
+  assert.throws(() => createKeys({ file: f4, vaultSecret: 'other' }).reveal(k.id), (e) => e.code === 'no_copy');
+});
+
+test('reveal throttle is separate from login; a non-object body is a clean error, not a 502', async () => {
+  const t = await boot(); await t.login();
+  const k = (await t.call('POST', '/admin/api/keys', { label: 'x' })).body;
+  for (let i = 0; i < 5; i++) await fetch(t.base + '/admin/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'diacrown' }, body: JSON.stringify({ password: 'bad' + i }) });
+  assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'pw-test' })).status, 200, 'failed logins do not block reveal');
+  const nul = await t.call('POST', `/admin/api/keys/${k.id}/reveal`, null); assert.equal(nul.status, 403); assert.ok(!/Cannot read/.test(JSON.stringify(nul.body)));
+  assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: ['pw-test'] })).status, 403, 'password must be a string');
+  t.close();
+});

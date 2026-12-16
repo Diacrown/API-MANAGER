@@ -1,5 +1,5 @@
 node_modules/
 .env
-# runtime data: cached stock, API-key hashes
+# runtime data: cached stock, API keys (hashed + encrypted copy) and their secret
 data/
 suppliers/_archive/

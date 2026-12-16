@@ -20,7 +20,7 @@ const SECURITY = {
 
 export function createServer({
   hub = createHub(), env = process.env,
-  keys = createKeys({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'api-keys.json') }),
+  keys = createKeys({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'api-keys.json'), vaultSecret: process.env.KEY_VAULT_SECRET ?? '' }),
   envFile = env.ENV_FILE || path.join(ROOT, '.env'),
 } = {}) {
   const auth = createAuth({ password: env.ADMIN_PASSWORD });

@@ -12,6 +12,7 @@ export function createAuth({ password, now = () => Date.now() }) {
   const fails = new Map();
   const revoked = new Map(); // sid -> expiry
   const issue = () => { const exp = String(now() + SESSION_MS), sid = crypto.randomBytes(12).toString('base64url'); return `${exp}.${sid}.${sign(`${exp}.${sid}`)}`; };
+  const capFails = () => { while (fails.size > 5000) fails.delete(fails.keys().next().value); }; // bounded memory even if someone varies their IP
   const prune = () => {
     for (const [k, f] of fails) if (now() >= f.until) fails.delete(k);
     for (const [k, exp] of revoked) if (now() >= exp) revoked.delete(k);
@@ -26,9 +27,18 @@ export function createAuth({ password, now = () => Date.now() }) {
       prune();
       if (this.throttled(ip)) return null;
       const ok = password && crypto.timingSafeEqual(sha(String(given ?? '')), sha(password));
-      if (!ok) { const f = fails.get(ip) ?? { count: 0 }; fails.set(ip, { count: f.count + 1, until: now() + 15 * 60_000 }); return null; }
+      if (!ok) { const f = fails.get(ip) ?? { count: 0 }; fails.set(ip, { count: f.count + 1, until: now() + 15 * 60_000 }); capFails(); return null; }
       fails.delete(ip);
       return issue();
+    },
+    /** Re-check the admin password for a sensitive action (shares the login throttle). Returns true, false, or 'throttled'. */
+    confirm(ip, given) {
+      prune();
+      const bucket = `reveal|${ip}`; // separate from /login, so neither can lock the other out
+      if (this.throttled(bucket)) return 'throttled';
+      const ok = typeof given === 'string' && Boolean(password) && crypto.timingSafeEqual(sha(given), sha(password));
+      if (!ok) { const f = fails.get(bucket) ?? { count: 0 }; fails.set(bucket, { count: f.count + 1, until: now() + 15 * 60_000 }); capFails(); return false; }
+      fails.delete(bucket); return true;
     },
     verify(token) {
       if (!password || !token) return false;

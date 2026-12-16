@@ -469,6 +469,20 @@ function docs(body, d, id) {
 }
 
 // ---------- API keys ----------
+function showKey(k) {
+  const pw = inp('', { type: 'password', autocomplete: 'current-password', placeholder: 'Your admin password' });
+  const out = h('div', {});
+  const go = async (close) => {
+    try {
+      const { key } = await api('POST', `/keys/${k.id}/reveal`, { password: pw.value });
+      mount(out, h('pre', {}, key), h('p', { class: 'hint' }, 'Anyone with this key can read the vendors it allows. Do not paste it into chat or email.'));
+      pw.closest('label')?.remove(); reveal.replaceWith(h('button', { class: 'btn primary', onclick: () => copy(key) }, 'Copy'));
+    } catch (e) { toast(e.message, true); }
+  };
+  const reveal = h('button', { class: 'btn primary', onclick: () => go() }, 'Show key');
+  modal(`API key: ${k.label}`, h('div', {}, h('p', { class: 'hint' }, 'Enter your admin password to show this key.'), field('Admin password', pw), out), (close) => [h('button', { class: 'btn', onclick: close }, 'Close'), reveal]);
+  pw.focus();
+}
 async function keysPage(view) {
   const { keys, legacyEnvKey } = await api('GET', '/keys');
   const label = inp('', { placeholder: 'e.g. Diacrown website' });
@@ -476,7 +490,7 @@ async function keysPage(view) {
   const create = h('button', { class: 'btn primary', onclick: () => busy(create, async () => {
     const picked = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
     const k = await api('POST', '/keys', { label: label.value, vendors: picked.length ? picked : ['*'] });
-    modal('Copy your new API key', h('div', {}, h('p', {}, 'This is the only time it is shown. Store it in your website’s server-side secrets.'), h('pre', {}, k.key)), (close) => [
+    modal('Copy your new API key', h('div', {}, h('p', {}, k.revealable ? 'Store it in your website’s server-side secrets. You can show it again later from this page (it asks for your admin password).' : 'Copy it now and save it (for example in 1Password): this key cannot be shown again.'), h('pre', {}, k.key)), (close) => [
       h('button', { class: 'btn', onclick: () => copy(k.key) }, 'Copy'), h('button', { class: 'btn primary', onclick: () => { close(); reload(); } }, 'Done')], { dismissible: false });
   }) }, 'Create key');
   mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'API keys'), h('div', { class: 'sub' }, 'Keys let your website and partners read the vendor feeds. Send as the x-api-key header.'))),
@@ -484,7 +498,7 @@ async function keysPage(view) {
     h('div', { class: 'card' }, h('h2', {}, 'New key'), h('div', { class: 'fgrid' }, field('Label', label), h('div', {}, h('span', { class: 'hint' }, 'Limit to vendors (none ticked = all)'), checks)), create),
     h('div', { class: 'card' }, h('h2', {}, 'Existing keys'), keys.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Label', 'Key', 'Vendors', 'Created', 'Last used', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, keys.map((k) => h('tr', {}, h('td', {}, k.label), h('td', {}, h('code', {}, `${k.prefix}…`)), h('td', {}, k.vendors.includes('*') ? 'All' : k.vendors.join(', ')), h('td', {}, ago(k.createdAt)), h('td', {}, ago(k.lastUsedAt)),
-        h('td', {}, h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
+        h('td', {}, k.revealable ? h('button', { class: 'btn small', onclick: () => showKey(k) }, 'Show key') : h('span', { class: 'hint', title: 'Created before keys could be shown again. Create a new key and revoke this one.' }, 'can’t be shown'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
 }
 
 // ---------- activity ----------

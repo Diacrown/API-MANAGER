@@ -20,7 +20,7 @@ export function isLocalRequest(req) {
 
 export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
   const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
-  const ipOf = (req) => (env.TRUST_PROXY === '1' && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress ?? '?');
+  const ipOf = (req) => (env.TRUST_PROXY === '1' && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').pop().trim() : req.socket.remoteAddress ?? '?');
 
   return async function handle(req, res, url) {
     const p = url.pathname.replace(/^\/admin\/api/, '') || '/';
@@ -56,6 +56,17 @@ export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
       if (p === '/keys' && req.method === 'GET') return json(res, 200, { keys: keys.list(), legacyEnvKey: Boolean(env.DIACROWN_API_KEY) });
       if (p === '/keys' && req.method === 'POST') { const b = await readJson(req); try { return json(res, 201, keys.create(b)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } }
       let m;
+      if ((m = p.match(/^\/keys\/([\w-]+)\/reveal$/)) && req.method === 'POST') {
+        const body = await readJson(req);
+        const ok = auth.confirm(ipOf(req), body && typeof body === 'object' ? body.password : undefined);
+        if (ok === 'throttled') throw new HubError('Too many failed attempts - wait 15 minutes', 'throttled', 429);
+        if (!ok) throw new HubError('Wrong admin password', 'wrong_password', 403); // 403, not 401: a typo must not sign you out
+        let key;
+        try { key = keys.reveal(m[1]); } catch (e) { throw new HubError(e.message, 'no_copy', 409); }
+        if (key === null) throw new HubError('No such key', 'not_found', 404);
+        hub.log({ kind: 'keys', ok: true, detail: `An API key was shown (${keys.list().find((k) => k.id === m[1])?.label ?? 'unknown'})` });
+        return json(res, 200, { key });
+      }
       if ((m = p.match(/^\/keys\/([\w-]+)$/)) && req.method === 'DELETE') { if (!keys.revoke(m[1])) throw new HubError('No such key', 'not_found', 404); return json(res, 200, { ok: true }); }
 
       if ((m = p.match(/^\/vendors\/([\w-]+)(?:\/([\w.-]+))?$/))) {
