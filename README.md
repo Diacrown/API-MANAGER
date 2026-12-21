@@ -43,9 +43,9 @@ Other tabs: **Connection** (all settings; SOAP: read WSDL · REST: auth, URL par
 | Type | Covers |
 |---|---|
 | **SOAP 1.1** | .NET `.asmx` web services (e.g. Akarsh). WSDL is read automatically. |
-| **REST / HTTP** | any URL that returns **JSON, XML or CSV** (including plain CSV/XML file downloads). Auth: none · Bearer token · Basic (user + password) · API key in a header · API key in the URL. GET or POST (JSON or form body). Pagination: **page number**, **offset**, or **next link / cursor** in the response. |
+| **REST / HTTP** | any URL that returns **JSON, XML or CSV** (including plain CSV/XML file downloads). Auth: none · Bearer token · Basic (user + password) · API key in a header · API key in the URL · **log in first, then use the token it returns** (e.g. Ankit Gems) · **login inside the URL path**, like `…/GetInventory/{username}/{password}` (e.g. Glow Star). GET or POST (JSON or form body). Pagination: **page number**, **offset**, or **next link / cursor** in the response; page numbers can go in the URL or inside a JSON body (`{"data":{"page":2}}`). A per-vendor **request limit** ("one request every 5 minutes") is enforced by the hub. |
 
-Not covered yet: FTP/SFTP drops, OAuth2 token flows, GraphQL. REST safety rules: redirects to a *different host* and next-links pointing elsewhere are refused (so credentials never leak), a vendor that ignores the page parameter cannot loop forever, and there is a max-pages cap (default 100).
+Not covered yet: FTP/SFTP drops, full OAuth2 flows (refresh tokens etc.; a simple "log in, get a token" call *is* covered), GraphQL. REST safety rules: redirects to a *different host* and next-links pointing elsewhere are refused (so credentials never leak), a vendor that ignores the page parameter cannot loop forever, and there is a max-pages cap (default 100).
 
 ## Public API (what your website calls)
 Send `x-api-key: <key>` (or `Authorization: Bearer <key>`).
@@ -104,4 +104,4 @@ CLI equivalents still exist: `node src/cli.js list | inspect <id> | fetch <id> [
 * API keys are checked against a SHA-256 hash. An encrypted copy (AES-256-GCM) is also kept so you can click **Show key** later; it asks for your admin password again. The encryption secret is a file beside the key list (`data/api-keys.json.secret`, owner-only, never committed) - anyone who copies the whole `data/` folder could read the keys, so treat backups of it like `.env`. For stronger protection set `KEY_VAULT_SECRET` (any long random text, kept outside `data/`). If you change or lose it, old keys can no longer be shown - create new ones.
 * The console can call any URL you configure for a vendor — keep the admin password private.
 * First-time password setup is accepted only from the same computer (loopback, no proxy headers) and only while no password exists; on a server (`HOST` other than localhost) a password is generated instead.
-* Tests: `npm test` (about 46 tests against mock SOAP and REST vendors).
+* Tests: `npm test` (about 61 tests against mock SOAP and REST vendors).

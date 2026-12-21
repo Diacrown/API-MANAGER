@@ -1,0 +1,31 @@
+{
+  "id": "glow-star",
+  "name": "Glow Star",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "https://channelpartnerapi.azurewebsites.net/api/ChannelPartner/GetInventory/{username}/{password}",
+  "rest": {
+    "method": "GET",
+    "auth": { "type": "none" },
+    "pathParams": [
+      { "name": "username", "env": "GLOW_STAR_USERNAME" },
+      { "name": "password", "env": "GLOW_STAR_PASSWORD" }
+    ],
+    "query": [],
+    "headers": [],
+    "body": { "type": "none", "fields": [] },
+    "pagination": { "type": "none" }
+  },
+  "rateLimit": { "minIntervalSeconds": 300 },
+  "response": { "recordPath": null },
+  "fieldMap": {},
+  "cache": { "ttlSeconds": 1800 },
+  "timeoutSeconds": 180,
+  "notes": [
+    "The login travels inside the URL path ({username}/{password}); the hub fills them from GLOW_STAR_USERNAME / GLOW_STAR_PASSWORD and URL-encodes them.",
+    "The supplier allows ONE request every five minutes. The hub enforces this (rateLimit.minIntervalSeconds = 300): extra refresh clicks are refused and the cached list is served instead. Cache lifetime is 30 minutes.",
+    "Alternative CSV download of the same inventory: .../ChannelPartner/DownloadInventoryFile/{username}/{password} (change the Endpoint URL to use it; the format is detected automatically).",
+    "The SetHold call (place stones on hold) is a WRITE action. The hub is read-only and does not use it.",
+    "Not verified against the live service: this sandbox cannot reach channelpartnerapi.azurewebsites.net."
+  ]
+}

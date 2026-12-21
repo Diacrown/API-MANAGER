@@ -323,28 +323,42 @@ async function connectionRest(body, d, id) {
   const c = d.config, r = c.rest ?? {};
   const f = { name: inp(c.name), status: h('select', {}, ['unverified', 'live', 'paused', 'retired'].map((x) => h('option', { value: x, selected: x === c.status }, x))), endpoint: inp(c.endpoint),
     method: h('select', {}, ['GET', 'POST'].map((m) => h('option', { value: m, selected: m === (r.method ?? 'GET') }, m))), path: inp(c.response?.recordPath ?? ''),
-    ttl: inp(c.cache?.ttlSeconds, { type: 'number' }), timeout: inp(c.timeoutSeconds, { type: 'number' }) };
+    ttl: inp(c.cache?.ttlSeconds, { type: 'number' }), timeout: inp(c.timeoutSeconds, { type: 'number' }), rate: inp(c.rateLimit?.minIntervalSeconds ?? '', { type: 'number', placeholder: 'e.g. 300' }) };
   // --- auth
-  const a = { type: r.auth?.type ?? 'none', name: r.auth?.name ?? '', prefix: r.auth?.prefix ?? (r.auth?.type === 'bearer' ? 'Bearer ' : ''), secret: { ...(r.auth?.secret ?? { env: '' }) }, user: { ...(r.auth?.user ?? { env: '' }) }, pass: { ...(r.auth?.pass ?? { env: '' }) } };
+  const a = { type: r.auth?.type ?? 'none', name: r.auth?.name ?? '', prefix: r.auth?.prefix ?? (r.auth?.type === 'bearer' ? 'Bearer ' : ''), secret: { ...(r.auth?.secret ?? { env: '' }) }, user: { ...(r.auth?.user ?? { env: '' }) }, pass: { ...(r.auth?.pass ?? { env: '' }) },
+    url: r.auth?.url ?? '', bodyType: r.auth?.bodyType ?? 'json', tokenPath: r.auth?.tokenPath ?? 'data.token', headerName: r.auth?.headerName ?? 'Authorization',
+    fields: (r.auth?.fields ?? [{ name: 'userName', env: '' }, { name: 'password', env: '' }]).map((x) => ({ ...x })), template: r.auth?.template ? JSON.stringify(r.auth.template, null, 2) : '' };
+  a.loginPrefix = r.auth?.type === 'login' ? r.auth.prefix ?? 'Bearer ' : 'Bearer '; // kept apart from the other types' prefix, so switching type cannot blank it
   const authBox = h('div');
-  const authType = h('select', {}, [['none', 'None'], ['bearer', 'Bearer token'], ['basic', 'Username + password (Basic)'], ['header', 'API key in a header'], ['query', 'API key in the URL']].map(([v, l]) => h('option', { value: v, selected: v === a.type }, l)));
+  const authType = h('select', {}, [['none', 'None'], ['bearer', 'Bearer token'], ['basic', 'Username + password (Basic)'], ['header', 'API key in a header'], ['query', 'API key in the URL'], ['login', 'Log in first, then use the token it returns']].map(([v, l]) => h('option', { value: v, selected: v === a.type }, l)));
+  const loginBody = h('select', { onchange: (e) => (a.bodyType = e.target.value) }, [['json', 'JSON'], ['form', 'Form (urlencoded)']].map(([v, l]) => h('option', { value: v, selected: v === a.bodyType }, l)));
   const paintAuth = () => {
     a.type = authType.value;
     mount(authBox, a.type === 'none' && h('p', { class: 'hint' }, 'No authentication is sent.'),
       a.type === 'bearer' && [secretFields(a.secret, { label: 'Token — env var' }), field('Prefix', inp(a.prefix || 'Bearer ', { oninput: (e) => (a.prefix = e.target.value) }), 'Sent as “Authorization: <prefix><token>”')],
       a.type === 'header' && [field('Header name', inp(a.name, { placeholder: 'X-API-Key', oninput: (e) => (a.name = e.target.value.trim()) })), secretFields(a.secret, { label: 'Key — env var' }), field('Prefix (optional)', inp(a.prefix ?? '', { oninput: (e) => (a.prefix = e.target.value) }))],
       a.type === 'query' && [field('URL parameter name', inp(a.name, { placeholder: 'apikey', oninput: (e) => (a.name = e.target.value.trim()) })), secretFields(a.secret, { label: 'Key — env var' })],
-      a.type === 'basic' && [secretFields(a.user, { label: 'Username — env var' }), secretFields(a.pass, { label: 'Password — env var' })]);
+      a.type === 'basic' && [secretFields(a.user, { label: 'Username — env var' }), secretFields(a.pass, { label: 'Password — env var' })],
+      a.type === 'login' && [
+        h('p', { class: 'hint' }, 'The hub first sends your login to the Login URL, reads a token from the reply, and sends that token with every stock request (once per refresh).'),
+        field('Login URL', inp(a.url, { placeholder: 'https://vendor.example.com/api/auth/login', oninput: (e) => (a.url = e.target.value.trim()) })),
+        h('div', { class: 'fgrid' }, field('Login body format', loginBody), field('Where the token is in the reply', inp(a.tokenPath, { placeholder: 'data.token', oninput: (e) => (a.tokenPath = e.target.value.trim()) }), 'Dotted path, e.g. data.token'),
+          field('Token header', inp(a.headerName, { oninput: (e) => (a.headerName = e.target.value.trim()) })), field('Token prefix', inp(a.loginPrefix, { oninput: (e) => (a.loginPrefix = e.target.value) }), 'Sent as “Authorization: Bearer <token>”')),
+        h('h3', {}, 'Login fields'), h('p', { class: 'hint' }, 'Use dotted names for nested JSON, e.g. data.userName. Mark the username and password as “Secret (.env)”; their values are set on the Credentials tab.'), refList(a.fields, { addLabel: '＋ Add login field' }),
+        field('Fixed JSON merged into the login body (optional)', h('textarea', { rows: 3, placeholder: '{"data":{}}', oninput: (e) => (a.template = e.target.value) }, a.template))]);
   };
   authType.addEventListener('change', paintAuth); paintAuth();
   // --- request fields
   const query = (r.query ?? []).map((x) => ({ ...x })), headers = (r.headers ?? []).map((x) => ({ ...x })), bodyFields = (r.body?.fields ?? []).map((x) => ({ ...x }));
   const bodyType = h('select', {}, [['none', 'No body'], ['json', 'JSON'], ['form', 'Form (urlencoded)']].map(([v, l]) => h('option', { value: v, selected: v === (r.body?.type ?? 'none') }, l)));
   const bodyBox = h('div');
+  const bodyTpl = { text: r.body?.template ? JSON.stringify(r.body.template, null, 2) : '' };
+  const pathParams = (r.pathParams ?? []).map((x) => ({ ...x }));
+  const parseJson = (text, what) => { if (!text.trim()) return null; try { return JSON.parse(text); } catch { throw new Error(`${what}: fixed JSON is not valid JSON`); } };
   const paintBody = () => { bodyBox.classList.toggle('hidden', f.method.value !== 'POST'); };
   f.method.addEventListener('change', paintBody); paintBody();
   // --- pagination
-  const pg = { type: r.pagination?.type ?? 'none', param: r.pagination?.param ?? '', start: r.pagination?.start ?? 1, size: r.pagination?.size ?? '', sizeParam: r.pagination?.sizeParam ?? '', nextPath: r.pagination?.nextPath ?? '', cursorParam: r.pagination?.cursorParam ?? '', maxPages: r.pagination?.maxPages ?? 100, delayMs: r.pagination?.delayMs ?? 0 };
+  const pg = { type: r.pagination?.type ?? 'none', param: r.pagination?.param ?? '', start: r.pagination?.start ?? 1, size: r.pagination?.size ?? '', sizeParam: r.pagination?.sizeParam ?? '', nextPath: r.pagination?.nextPath ?? '', cursorParam: r.pagination?.cursorParam ?? '', in: r.pagination?.in ?? 'query', maxPages: r.pagination?.maxPages ?? 100, delayMs: r.pagination?.delayMs ?? 0 };
   const pgType = h('select', {}, [['none', 'None — one request returns everything'], ['page', 'Page number (?page=1,2,3…)'], ['offset', 'Offset (?offset=0,50,100…)'], ['next', 'Next link or cursor in the response']].map(([v, l]) => h('option', { value: v, selected: v === pg.type }, l)));
   const pgBox = h('div');
   const bind = (key, label, help, props = {}) => field(label, inp(pg[key], { oninput: (e) => (pg[key] = e.target.value), ...props }), help);
@@ -355,11 +369,12 @@ async function connectionRest(body, d, id) {
       pg.type === 'offset' && bind('param', 'Offset parameter', 'default: offset', { placeholder: 'offset' }),
       pg.type === 'next' && bind('nextPath', 'JSON path of the next link / cursor', 'e.g. meta.next or nextCursor', { placeholder: 'meta.next' }),
       pg.type === 'next' && bind('cursorParam', 'Cursor parameter (optional)', 'Fill in if the response holds a cursor token rather than a full link', { placeholder: 'cursor' }),
+      h('label', { class: 'f' }, h('span', {}, 'Send page numbers in'), h('select', { onchange: (e) => (pg.in = e.target.value) }, [['query', 'The URL (?page=2)'], ['body', 'The JSON body ({"data":{"page":2}})']].map(([v, l]) => h('option', { value: v, selected: v === pg.in }, l))), h('small', {}, 'Body needs Method POST + JSON body. Dotted names like data.page are fine.')),
       bind('size', 'Items per page (optional)', 'Used to detect the last page', { type: 'number' }), bind('sizeParam', 'Page-size parameter (optional)', 'e.g. limit, size, per_page', { placeholder: 'limit' }),
       bind('maxPages', 'Safety limit: max pages', 'Stops runaway loops (max 1000)', { type: 'number' }), bind('delayMs', 'Pause between pages (ms)', 'Be polite to the vendor', { type: 'number' })));
   };
   pgType.addEventListener('change', paintPg); paintPg();
-  mount(bodyBox, field('Body format', bodyType), h('p', { class: 'hint' }, 'Body fields (e.g. a login sent as JSON):'), refList(bodyFields, { addLabel: '＋ Add body field' }));
+  mount(bodyBox, field('Body format', bodyType), field('Fixed JSON (optional)', h('textarea', { rows: 3, placeholder: '{"data":{}}', oninput: (e) => (bodyTpl.text = e.target.value) }, bodyTpl.text), 'Sent as the body; the fields below are merged into it (dotted names such as data.page build nested JSON).'), h('p', { class: 'hint' }, 'Body fields:'), refList(bodyFields, { addLabel: '＋ Add body field' }));
 
   const save = h('button', { class: 'btn primary', onclick: () => busy(save, async () => {
     const auth = { type: a.type };
@@ -367,22 +382,24 @@ async function connectionRest(body, d, id) {
     if (a.type === 'header') Object.assign(auth, { name: a.name, secret: a.secret, prefix: a.prefix ?? '' });
     if (a.type === 'query') Object.assign(auth, { name: a.name, secret: a.secret });
     if (a.type === 'basic') Object.assign(auth, { user: a.user, pass: a.pass });
+    if (a.type === 'login') Object.assign(auth, { url: a.url, bodyType: a.bodyType, fields: cleanList(a.fields), tokenPath: a.tokenPath || 'data.token', headerName: a.headerName || 'Authorization', prefix: a.loginPrefix, template: parseJson(a.template, 'Login') });
     const pagination = { type: pg.type };
-    if (pg.type !== 'none') Object.assign(pagination, { maxPages: Number(pg.maxPages), delayMs: Number(pg.delayMs), ...(pg.size !== '' ? { size: Number(pg.size) } : {}), ...(pg.sizeParam ? { sizeParam: pg.sizeParam } : {}) });
+    if (pg.type !== 'none') Object.assign(pagination, { in: pg.in, maxPages: Number(pg.maxPages), delayMs: Number(pg.delayMs), ...(pg.size !== '' ? { size: Number(pg.size) } : {}), ...(pg.sizeParam ? { sizeParam: pg.sizeParam } : {}) });
     if (pg.type === 'page') Object.assign(pagination, { param: pg.param || 'page', start: Number(pg.start) });
     if (pg.type === 'offset') Object.assign(pagination, { param: pg.param || 'offset' });
     if (pg.type === 'next') Object.assign(pagination, { nextPath: pg.nextPath, ...(pg.cursorParam ? { cursorParam: pg.cursorParam } : {}) });
-    await api('PUT', `/vendors/${id}`, { name: f.name.value, status: f.status.value, endpoint: f.endpoint.value, cache: { ttlSeconds: Number(f.ttl.value) }, timeoutSeconds: Number(f.timeout.value), response: { recordPath: f.path.value.trim() || null },
-      rest: { method: f.method.value, auth, query: cleanList(query), headers: cleanList(headers), body: { type: f.method.value === 'POST' ? bodyType.value : 'none', fields: f.method.value === 'POST' ? cleanList(bodyFields) : [] }, pagination } });
+    await api('PUT', `/vendors/${id}`, { name: f.name.value, status: f.status.value, endpoint: f.endpoint.value, cache: { ttlSeconds: Number(f.ttl.value) }, timeoutSeconds: Number(f.timeout.value), rateLimit: { minIntervalSeconds: f.rate.value === '' ? null : Number(f.rate.value) }, response: { recordPath: f.path.value.trim() || null },
+      rest: { method: f.method.value, auth, pathParams: cleanList(pathParams), query: cleanList(query), headers: cleanList(headers), body: { type: f.method.value === 'POST' ? bodyType.value : 'none', fields: f.method.value === 'POST' ? cleanList(bodyFields) : [], template: f.method.value === 'POST' ? parseJson(bodyTpl.text, 'Body') : null }, pagination } });
     toast('Saved'); reload();
   }) }, 'Save changes');
   mount(body,
     h('div', { class: 'card' }, h('h2', {}, 'Connection'), h('div', { class: 'fgrid' }, field('Name', f.name), field('Status', f.status, 'Paused / retired vendors return 503 on the public API'), field('Endpoint URL', f.endpoint, 'The full address that returns the stock list'), field('Request method', f.method),
       field('Record path (optional)', f.path, 'Only if the records are nested, e.g. data.items — normally detected automatically'))),
     h('div', { class: 'card' }, h('h2', {}, 'Authentication'), h('p', { class: 'hint' }, 'Secret values live in .env — set them on the Credentials tab. Alternates are tried in order by auto-setup.'), h('div', { class: 'fgrid' }, field('Type', authType)), authBox),
+    h('div', { class: 'card' }, h('h2', {}, 'Credentials in the URL path'), h('p', { class: 'hint' }, 'For vendors whose address contains the login, e.g. …/GetInventory/{username}/{password}. Put {username} and {password} in the Endpoint URL above and list them here as secrets (values are set on the Credentials tab and URL-encoded automatically).'), refList(pathParams, { addLabel: '＋ Add path credential' })),
     h('div', { class: 'card' }, h('h2', {}, 'Request details'), h('h3', {}, 'URL parameters (?name=value)'), refList(query, { addLabel: '＋ Add URL parameter' }), h('h3', {}, 'Extra headers'), refList(headers, { addLabel: '＋ Add header' }), bodyBox),
     h('div', { class: 'card' }, h('h2', {}, 'Pagination'), h('p', { class: 'hint' }, 'Only needed if the vendor returns the list in pages. Auto-setup warns you if the result looks like a single page.'), h('div', { class: 'fgrid' }, field('Type', pgType)), pgBox),
-    h('div', { class: 'card' }, h('h2', {}, 'Caching'), h('div', { class: 'fgrid' }, field('Cache lifetime (seconds)', f.ttl, 'Vendor is called at most this often'), field('Timeout per request (seconds)', f.timeout))),
+    h('div', { class: 'card' }, h('h2', {}, 'Caching'), h('div', { class: 'fgrid' }, field('Cache lifetime (seconds)', f.ttl, 'Vendor is called at most this often'), field('Timeout per request (seconds)', f.timeout), field('Minimum seconds between requests (optional)', f.rate, 'For vendors that allow only one request per N seconds (300 = every 5 minutes). Cached data is served meanwhile.'))),
     h('div', { class: 'row' }, save, h('span', { class: 'grow' }), h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox('Archive vendor?', `${c.name} will stop serving stock. Its folder is moved to suppliers/_archive and can be restored by hand.`, 'Archive')) { await api('DELETE', `/vendors/${id}`); go('#/home'); } } }, 'Archive vendor')));
 }
 

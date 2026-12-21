@@ -6,20 +6,36 @@ import { callSoap, inspectWsdl, buildEnvelope } from './soap.js';
 import { parsePayload } from './parse.js';
 import { suggestMapping } from './mapping.js';
 import { writeEnvVar } from './envfile.js';
-import { fetchRest, buildRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
+import { fetchRest, buildRequest, buildLoginRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ID_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const ENV_RE = /^[A-Z][A-Z0-9_]{1,60}$/;
 const NAME_RE = /^[A-Za-z_][\w.-]*$/;
 // Names a vendor config may never point at: the hub's own settings, system variables and common cloud/tool credentials.
-const RESERVED_ENV = new Set(['ADMIN_PASSWORD', 'DIACROWN_API_KEY', 'COOKIE_SECURE', 'ALLOWED_ORIGINS', 'HOST', 'PORT', 'PUBLIC_BASE_URL', 'TRUST_PROXY', 'DATA_DIR', 'SUPPLIERS_DIR', 'ENV_FILE', 'PATH', 'HOME', 'USER', 'USERNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'TERM', 'HOSTNAME', 'CI', 'DEBUG', 'NODE']);
+const RESERVED_ENV = new Set(['ADMIN_PASSWORD', 'DIACROWN_API_KEY', 'COOKIE_SECURE', 'ALLOWED_ORIGINS', 'HOST', 'PORT', 'PUBLIC_BASE_URL', 'TRUST_PROXY', 'DATA_DIR', 'SUPPLIERS_DIR', 'ENV_FILE', 'KEY_VAULT_SECRET', 'PATH', 'HOME', 'USER', 'USERNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'TERM', 'HOSTNAME', 'CI', 'DEBUG', 'NODE']);
 const RESERVED_PREFIX = /^(NODE_|NPM_|AWS_|AZURE_|GOOGLE_|GCP_|GCLOUD_|GITHUB_|GH_|ANTHROPIC_|OPENAI_|SSH_|LD_|KUBE|DOCKER_|CLAUDE|HTTP_?PROXY|HTTPS_?PROXY|NO_PROXY|SSL_|SYSTEMROOT|WINDIR|PROGRAM|APPDATA|LOCALAPPDATA|USERPROFILE|COMPUTERNAME)/;
-export const isReservedEnv = (n) => RESERVED_ENV.has(n) || RESERVED_PREFIX.test(n);
+export const isReservedEnv = (n) => typeof n !== 'string' || RESERVED_ENV.has(n) || RESERVED_PREFIX.test(n); // anything that is not plain text is refused (an array would slip past the checks and coerce to a name later)
 const STATUSES = ['unverified', 'live', 'paused', 'retired'];
 const PROTOCOLS = ['soap-1.1', 'rest'];
-const AUTH_TYPES = ['none', 'bearer', 'basic', 'header', 'query'];
+const AUTH_TYPES = ['none', 'bearer', 'basic', 'header', 'query', 'login'];
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PAGING = ['none', 'page', 'offset', 'next'];
+
+/** Every shape a secret can take when a vendor echoes it back: as typed, URL-encoded (several flavours), base64, JSON- or HTML-escaped. */
+function secretForms(v) {
+  const hex = (re, fn) => (x) => x.replace(re, fn);
+  const pct = encodeURIComponent(v);
+  const everyChar = [...Buffer.from(v)].map((b) => (/[A-Za-z0-9]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).padStart(2, '0')}`)).join('');
+  const b64 = Buffer.from(v).toString('base64');
+  return [...new Set([
+    v, pct, encodeURI(v), v.replace(/ /g, '+'),
+    hex(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)(pct), // servers that also encode ! ' ( ) *
+    hex(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())(pct), everyChar, hex(/%[0-9a-f]{2}/g, (m) => m.toUpperCase())(everyChar),
+    b64, b64.replace(/=+$/, ''), Buffer.from(v).toString('base64url'),
+    JSON.stringify(v).slice(1, -1), v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+  ])].filter((x) => x.length >= 4);
+}
 
 export class HubError extends Error {
   constructor(message, code = 'error', status = 500) {
@@ -90,9 +106,12 @@ export function createHub({
   /** override: Map(ref -> value) used by auto-setup to try alternates without touching saved settings. */
   const mkValueFor = (override) => (ref) => (override?.has(ref) ? override.get(ref) : ref.env ? envVal(ref.env) : ref.value);
   /** Remove any secret value of this vendor from a message before it is logged, shown or returned. */
-  const scrub = (s, text) => {
+  const scrub = (s, text, extra = []) => {
     let out = String(text ?? '');
-    for (const n of credentialNames(s)) { const v = envVal(n); if (v && v.length >= 4) for (const form of new Set([v, encodeURIComponent(v), Buffer.from(v).toString('base64')])) out = out.split(form).join('[hidden]'); }
+    const secrets = [...credentialNames(s).map(envVal), ...(extra ?? [])].filter((v) => typeof v === 'string' && v.length >= 4);
+    const forms = new Set();
+    for (const v of secrets) for (const f of secretForms(v)) forms.add(f);
+    for (const form of [...forms].sort((a, b) => b.length - a.length)) out = out.split(form).join('[hidden]'); // longest first, so a secret that contains another is not left half-hidden
     return out;
   };
   function assertCreds(s, vf) {
@@ -104,7 +123,7 @@ export function createHub({
     const snap = readSnapshot(s.id);
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
-      https: s.endpoint.startsWith('https:'), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
+      https: s.endpoint.startsWith('https:') && (s.rest?.auth?.type !== 'login' || String(s.rest.auth.url).startsWith('https:')), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
       credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`,
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };
@@ -113,6 +132,7 @@ export function createHub({
   const getProblems = () => problems;
 
   // ---------- validation of edits ----------
+  const envName = (e, label) => { if (typeof e !== 'string' || !ENV_RE.test(e) || isReservedEnv(e)) bad(`${label}: env var must be UPPER_SNAKE_CASE text and not a reserved/system name`); return e; };
   function cleanRef(p, { named = true, label = 'field' } = {}) {
     if (!p || typeof p !== 'object') bad(`${label} is missing`);
     const r = {};
@@ -121,9 +141,8 @@ export function createHub({
       r.name = p.name.trim();
     }
     if (p.env) {
-      if (!ENV_RE.test(p.env) || isReservedEnv(p.env)) bad(`${label}: env var "${p.env}" must be UPPER_SNAKE_CASE and not a reserved/system name`);
-      r.env = p.env;
-      if (p.envAlt?.length) { for (const e of p.envAlt) if (!ENV_RE.test(e) || isReservedEnv(e)) bad(`${label}: env var "${e}" must be UPPER_SNAKE_CASE and not a reserved/system name`); r.envAlt = p.envAlt.slice(0, 4); }
+      r.env = envName(p.env, label);
+      if (p.envAlt !== undefined && p.envAlt !== null) { if (!Array.isArray(p.envAlt)) bad(`${label}: alternates must be a list`); r.envAlt = p.envAlt.slice(0, 4).map((e) => envName(e, label)); if (!r.envAlt.length) delete r.envAlt; }
     } else {
       if (typeof p.value !== 'string' || p.value.length > 500) bad(`${label}: needs a secret env var or a fixed value`);
       r.value = p.value;
@@ -132,6 +151,16 @@ export function createHub({
   }
   const headerName = (n, label) => { if (!HEADER_RE.test(n ?? '') || BLOCKED_HEADERS.has(n.toLowerCase())) bad(`${label}: "${n}" is not an allowed header name`); return n; };
   const int = (v, lo, hi, label) => { const n = Number(v); if (!Number.isInteger(n) || n < lo || n > hi) bad(`${label} must be a whole number from ${lo} to ${hi}`); return n; };
+  const safeName = (n, label) => { if (String(n).split('.').some((k) => UNSAFE_KEYS.has(k))) bad(`${label}: "${n}" is not an allowed name`); return n; };
+  /** Optional fixed JSON that the secret/paging fields are merged into, e.g. {"data":{}} for vendors that wrap everything in "data". */
+  function cleanTemplate(t, label) {
+    if (t === null) return undefined;
+    if (typeof t !== 'object' || Array.isArray(t)) bad(`${label}: fixed JSON must be an object such as {"data":{}}`);
+    const walk = (o) => { for (const [k, v] of Object.entries(o)) { if (UNSAFE_KEYS.has(k)) bad(`${label}: "${k}" is not an allowed key`); if (v && typeof v === 'object') walk(v); } };
+    walk(t);
+    if (JSON.stringify(t).length > 2000) bad(`${label}: fixed JSON is too long (max 2000 characters)`);
+    return JSON.parse(JSON.stringify(t));
+  }
   function validateRest(r, base = {}) {
     if (typeof r !== 'object' || !r) bad('"rest" must be an object');
     const o = { ...base };
@@ -145,6 +174,21 @@ export function createHub({
       if (type === 'header') { out.name = headerName(a.name, 'Auth header'); out.secret = cleanRef(a.secret, { named: false, label: 'Key' }); out.prefix = prefix() ?? ''; }
       if (type === 'query') { if (!PARAM_RE.test(a.name ?? '')) bad('Auth query parameter name is invalid'); out.name = a.name; out.secret = cleanRef(a.secret, { named: false, label: 'Key' }); }
       if (type === 'basic') { out.user = cleanRef(a.user, { named: false, label: 'Username' }); out.pass = cleanRef(a.pass, { named: false, label: 'Password' }); }
+      if (type === 'login') { // "log in first, get a token, then fetch with it"
+        let u; try { u = new URL(a.url); } catch { bad('Login URL is not a valid URL'); }
+        if (!/^https?:$/.test(u.protocol)) bad('Login URL must be http or https');
+        out.url = String(a.url).trim();
+        out.bodyType = a.bodyType === 'form' ? 'form' : 'json';
+        if (!Array.isArray(a.fields) || !a.fields.length || a.fields.length > 6) bad('Login needs 1-6 fields (for example userName and password)');
+        out.fields = a.fields.map((x, i) => { const c = cleanRef(x, { label: `login field #${i + 1}` }); safeName(c.name, `login field #${i + 1}`); return c; });
+        const tpl = a.template !== undefined ? cleanTemplate(a.template, 'Login') : (base.auth?.type === 'login' ? base.auth.template : undefined);
+        if (tpl) out.template = tpl;
+        const tp = typeof a.tokenPath === 'string' ? a.tokenPath.trim() : '';
+        if (tp.length > 100) bad('Token path is too long');
+        out.tokenPath = tp || 'data.token';
+        out.headerName = a.headerName ? headerName(a.headerName, 'Token header') : 'Authorization';
+        out.prefix = prefix() ?? 'Bearer ';
+      }
       o.auth = out;
     }
     for (const k of ['query', 'headers']) {
@@ -152,25 +196,36 @@ export function createHub({
       if (!Array.isArray(r[k]) || r[k].length > 20) bad(`"${k}" must be a list (max 20)`);
       o[k] = r[k].map((x, i) => { const c = cleanRef(x, { label: `${k} #${i + 1}` }); if (k === 'headers') headerName(c.name, 'Header'); return c; });
     }
+    if (r.pathParams !== undefined) {
+      if (!Array.isArray(r.pathParams) || r.pathParams.length > 6) bad('"pathParams" must be a list (max 6)');
+      o.pathParams = r.pathParams.map((x, i) => {
+        const c = cleanRef(x, { label: `path credential #${i + 1}` });
+        if (!/^[A-Za-z]\w{0,30}$/.test(c.name)) bad(`path credential #${i + 1}: name must be letters/digits/_ and match the {name} in the endpoint`);
+        return c;
+      });
+    }
     if (r.body !== undefined) {
       const type = r.body?.type ?? 'none';
       if (!['none', 'json', 'form'].includes(type)) bad('Body type must be none, json or form');
       const fields = r.body?.fields ?? [];
       if (!Array.isArray(fields) || fields.length > 30) bad('Body fields must be a list (max 30)');
-      o.body = { type, fields: fields.map((x, i) => cleanRef(x, { label: `body field #${i + 1}` })) };
+      const tpl = r.body?.template !== undefined ? cleanTemplate(r.body.template, 'Body') : base.body?.template;
+      o.body = { type, fields: fields.map((x, i) => { const c = cleanRef(x, { label: `body field #${i + 1}` }); safeName(c.name, `body field #${i + 1}`); return c; }), ...(tpl ? { template: tpl } : {}) };
     }
     if (r.pagination !== undefined) {
       const p = r.pagination ?? {}, type = p.type ?? 'none';
       if (!PAGING.includes(type)) bad(`Pagination type must be one of ${PAGING.join(', ')}`);
       const out = { type };
       if (type !== 'none') {
+        out.in = p.in === 'body' ? 'body' : 'query'; // where the page/limit numbers go: the URL (default) or the JSON body
+        if (out.in === 'body' && type === 'next' && !p.cursorParam) bad('Sending the next-page value in the body needs a cursor parameter name');
         out.maxPages = p.maxPages === undefined ? 100 : int(p.maxPages, 1, 1000, 'Max pages');
         out.delayMs = p.delayMs === undefined ? 0 : int(p.delayMs, 0, 5000, 'Delay between pages');
         if (p.size !== undefined && p.size !== '' && p.size !== null) out.size = int(p.size, 1, 10000, 'Page size');
-        if (p.sizeParam) { if (!PARAM_RE.test(p.sizeParam)) bad('Page-size parameter name is invalid'); out.sizeParam = p.sizeParam; }
+        if (p.sizeParam) { if (!PARAM_RE.test(p.sizeParam)) bad('Page-size parameter name is invalid'); out.sizeParam = safeName(p.sizeParam, 'Page-size parameter'); }
       }
-      if (type === 'page') { out.param = PARAM_RE.test(p.param ?? 'page') ? (p.param || 'page') : bad('Page parameter name is invalid'); out.start = p.start === undefined ? 1 : int(p.start, 0, 1_000_000, 'First page number'); }
-      if (type === 'offset') out.param = PARAM_RE.test(p.param ?? 'offset') ? (p.param || 'offset') : bad('Offset parameter name is invalid');
+      if (type === 'page') { out.param = PARAM_RE.test(p.param ?? 'page') ? safeName(p.param || 'page', 'Page parameter') : bad('Page parameter name is invalid'); out.start = p.start === undefined ? 1 : int(p.start, 0, 1_000_000, 'First page number'); }
+      if (type === 'offset') out.param = PARAM_RE.test(p.param ?? 'offset') ? safeName(p.param || 'offset', 'Offset parameter') : bad('Offset parameter name is invalid');
       if (type === 'next') {
         if (typeof p.nextPath !== 'string' || !p.nextPath.trim() || p.nextPath.length > 200) bad('Next-link pagination needs the JSON path of the next link/cursor, e.g. meta.next');
         out.nextPath = p.nextPath.trim();
@@ -204,8 +259,8 @@ export function createHub({
       o.params = cfg.params.map((p) => {
         if (!NAME_RE.test(p?.name ?? '')) bad(`Parameter name "${p?.name}" is not a valid XML name`);
         const r = { name: p.name };
-        if (p.env) { if (!ENV_RE.test(p.env) || isReservedEnv(p.env)) bad(`Env var "${p.env}" must be UPPER_SNAKE_CASE and not a reserved/system name`); r.env = p.env; }
-        if (p.envAlt?.length) { for (const e of p.envAlt) if (!ENV_RE.test(e) || isReservedEnv(e)) bad(`Env var "${e}" must be UPPER_SNAKE_CASE and not a reserved/system name`); r.envAlt = p.envAlt; }
+        if (p.env) r.env = envName(p.env, `Parameter "${p.name}"`);
+        if (p.envAlt !== undefined && p.envAlt !== null) { if (!Array.isArray(p.envAlt)) bad(`Parameter "${p.name}": alternates must be a list`); const alts = p.envAlt.slice(0, 4).map((e) => envName(e, `Parameter "${p.name}"`)); if (alts.length) r.envAlt = alts; }
         if (p.value !== undefined && !p.env) r.value = String(p.value);
         if (!r.env && r.value === undefined) bad(`Parameter "${p.name}" needs an env var (secret) or a fixed value`);
         return r;
@@ -213,6 +268,18 @@ export function createHub({
     }
     if (cfg.rest !== undefined) o.rest = validateRest(cfg.rest, base.rest ?? {});
     if (cfg.cache?.ttlSeconds !== undefined) { const n = Number(cfg.cache.ttlSeconds); if (!Number.isInteger(n) || n < 0 || n > 86400) bad('Cache TTL must be 0-86400 seconds'); o.cache = { ...(base.cache ?? {}), ttlSeconds: n }; }
+    if (cfg.rateLimit !== undefined) { // vendors that allow only one request every N seconds
+      const m = cfg.rateLimit?.minIntervalSeconds;
+      if (m === null || m === undefined || m === '' || Number(m) === 0) delete o.rateLimit;
+      else { const n = Number(m); if (!Number.isInteger(n) || n < 1 || n > 86400) bad('Minimum seconds between requests must be 1-86400 (leave empty for no limit)'); o.rateLimit = { minIntervalSeconds: n }; }
+    }
+    if (o.protocol === 'rest') {
+      const ph = [...String(o.endpoint ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+      const have = (o.rest?.pathParams ?? []).map((x) => x.name);
+      for (const n of ph) if (!have.includes(n)) bad(`The endpoint contains {${n}} but there is no path credential named "${n}" - add it under "Credentials in the URL path"`);
+      if (ph.length && !/^https?:\/\/[^/{}?#]+\//i.test(o.endpoint)) bad('{placeholders} may only be used in the path (after the host name)');
+      if (o.rest?.pagination?.in === 'body' && o.rest.pagination.type !== 'none' && !(o.rest.method === 'POST' && ['json', 'form'].includes(o.rest.body?.type))) bad('Page numbers can only go in the body of a POST request that has a JSON or form body - set the method and body, or send them in the URL instead');
+    }
     if (cfg.timeoutSeconds !== undefined) { const n = Number(cfg.timeoutSeconds); if (!Number.isInteger(n) || n < 5 || n > 600) bad('Timeout must be 5-600 seconds'); o.timeoutSeconds = n; }
     if (cfg.response !== undefined) { const rp = cfg.response.recordPath; if (rp != null && (typeof rp !== 'string' || rp.length > 200)) bad('"recordPath" must be text'); o.response = { recordPath: rp || null }; }
     if (cfg.fieldMap !== undefined) {
@@ -243,8 +310,13 @@ export function createHub({
         const a = { ...cfg.rest.auth };
         if (['bearer', 'header', 'query'].includes(a.type) && !a.secret) a.secret = { env: `${PFX}_${a.type === 'bearer' ? 'TOKEN' : 'API_KEY'}` };
         if (a.type === 'basic') { a.user ??= { env: `${PFX}_USERNAME` }; a.pass ??= { env: `${PFX}_PASSWORD` }; }
+        if (a.type === 'login') a.fields ??= [{ name: 'userName', env: `${PFX}_USERNAME` }, { name: 'password', env: `${PFX}_PASSWORD` }];
         cfg = { ...cfg, rest: { ...cfg.rest, auth: a } };
       }
+    }
+    if (protocol === 'rest') { // an endpoint like .../GetInventory/{username}/{password} gets its credential slots automatically
+      const ph = [...new Set([...String(cfg.endpoint ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]))];
+      if (ph.length && !cfg.rest?.pathParams) cfg = { ...cfg, rest: { ...(cfg.rest ?? {}), pathParams: ph.map((n) => ({ name: n, env: `${PFX}_${n.toUpperCase()}` })) } };
     }
     const s = validate(cfg, base);
     if (!s.endpoint) bad('"endpoint" is required');
@@ -327,19 +399,40 @@ export function createHub({
   }
   const unsupported = (s) => new HubError(`Protocol "${s.protocol}" has no adapter`, 'unsupported_protocol', 501);
 
+  /** Vendors that allow only one request per N seconds: refuse early (serving cached data) instead of getting blocked by the vendor. */
+  const lastCall = new Map();
+  function rateGate(s) {
+    const min = s.rateLimit?.minIntervalSeconds;
+    if (!min) return;
+    const snapAt = Date.parse(readSnapshot(s.id)?.fetchedAt ?? '') || 0;
+    const wait = Math.ceil((Math.max(lastCall.get(s.id) ?? 0, snapAt) + min * 1000 - now()) / 1000);
+    if (wait > 0) throw new HubError(`${s.name} allows only one request every ${min >= 120 ? `${Math.round(min / 60)} minutes` : `${min} seconds`}. Try again in ${wait} seconds${readSnapshot(s.id) ? '; the saved data keeps being served meanwhile' : ''}.`, 'rate_limited', 429);
+  }
+  /** Runs one vendor request under the gate. The attempt counts as used - unless it never reached the vendor (no connection), so fixing a typo in the URL does not cost a 5-minute wait. */
+  async function gated(s, fn) {
+    if (!s.rateLimit?.minIntervalSeconds) return fn();
+    rateGate(s);
+    const prev = lastCall.get(s.id);
+    lastCall.set(s.id, now());
+    try { return await fn(); }
+    catch (e) { if (e?.unreached) { if (prev === undefined) lastCall.delete(s.id); else lastCall.set(s.id, prev); } throw e; }
+  }
+  /** Hides this vendor's secrets - including any alternates being tried right now - in text that will be logged or shown. */
+  const redactor = (s, vf) => (text, extra = []) => scrub(s, text, [...refsOf(s).map((r) => vf(r)), ...extra]);
+
   /** One entry point for "get me this vendor's rows", whatever the protocol. -> { format, rows, raw, pages, truncated } */
   async function acquire(s, override) {
     try { return await acquireRaw(s, override); }
-    catch (e) { e.message = scrub(s, e.message); throw e; }
+    catch (e) { e.message = scrub(s, e.message, override ? [...override.values()] : []); throw e; }
   }
   async function acquireRaw(s, override) {
     if (s.protocol === 'rest') {
       const vf = mkValueFor(override);
       assertCreds(s, vf);
-      return fetchRest(s, vf, { fetchImpl });
+      return gated(s, () => fetchRest(s, vf, { fetchImpl, redact: redactor(s, vf) }));
     }
     if (s.protocol === 'soap-1.1') {
-      const result = await callOp(s, s.soap.operation, paramValues(s, override));
+      const result = await gated(s, () => callOp(s, s.soap.operation, paramValues(s, override)));
       const p = parsePayload(result, { recordPath: s.response?.recordPath });
       return { format: p.format, rows: p.rows, raw: result, pages: 1, truncated: false };
     }
@@ -354,9 +447,9 @@ export function createHub({
     if (s.protocol === 'rest') {
       const vf = mkValueFor();
       assertCreds(s, vf);
-      return (await fetchRest(s, vf, { fetchImpl, firstPageOnly: true, lenient: true })).raw;
+      return (await gated(s, () => fetchRest(s, vf, { fetchImpl, firstPageOnly: true, lenient: true, redact: redactor(s, vf) }))).raw;
     }
-    if (s.protocol === 'soap-1.1') return callOp(s, s.soap.operation, paramValues(s));
+    if (s.protocol === 'soap-1.1') return gated(s, () => callOp(s, s.soap.operation, paramValues(s)));
     throw unsupported(s);
   }
 
@@ -425,7 +518,7 @@ export function createHub({
     try {
       return { ...view(s, await inflight.get(id)), cache: 'miss' };
     } catch (e) {
-      if (snap) return { ...view(s, snap), cache: 'stale', warning: 'The vendor could not be reached; serving the last good data', reason: e.message };
+      if (snap) return { ...view(s, snap), cache: 'stale', warning: e.code === 'rate_limited' ? 'The vendor only allows a refresh every few minutes; serving the saved data' : 'The vendor could not be reached; serving the last good data', reason: e.message };
       throw e;
     }
   }
@@ -449,14 +542,22 @@ export function createHub({
       const vf = mkValueFor();
       assertCreds(s, vf);
       const page = firstPage(s);
-      const request = { endpoint: s.endpoint, method: s.rest.method, preview: previewRequest(buildRequest(s, vf, { mask: true, page })) };
+      const loginStep = s.rest.auth?.type === 'login' ? `# 1. log in\n${previewRequest(buildLoginRequest(s, vf, { mask: true }))}\n\n# 2. fetch the stock with the token from step 1\n` : '';
+      const request = { endpoint: s.endpoint, method: s.rest.method, preview: loginStep + previewRequest(buildRequest(s, vf, { mask: true, page })) };
       let r;
-      try { r = await fetchRest(s, vf, { fetchImpl, firstPageOnly: true, lenient: true }); }
+      const red = redactor(s, vf);
+      try { r = await gated(s, () => fetchRest(s, vf, { fetchImpl, firstPageOnly: true, lenient: true, redact: red })); }
       catch (e) { const m = scrub(s, e.message); log({ kind: 'console', vendor: id, ok: false, detail: m }); return { ok: false, request, ms: now() - t0, status: e.status, error: m }; }
-      const raw = String(r.raw ?? '');
-      log({ kind: 'console', vendor: id, ok: true, detail: `HTTP ${r.status}: ${raw.length} chars`, ms: now() - t0 });
-      return { ok: true, request, ms: now() - t0, status: r.status, rawLength: raw.length, raw: raw.slice(0, 200_000), truncated: raw.length > 200_000,
-        paged: (s.rest.pagination?.type ?? 'none') !== 'none', parsed: r.parseError ? { error: r.parseError } : { format: r.format, ...summarise(r.rows) } };
+      const raw = red(String(r.raw ?? ''));
+      // A vendor that allows one request per N minutes must not have that request wasted: a complete, unpaged answer is kept as the cached data.
+      let kept = false;
+      if (s.rateLimit?.minIntervalSeconds && !r.parseError && r.rows.length && (s.rest.pagination?.type ?? 'none') === 'none') {
+        writeSnapshot(id, { supplier: id, fetchedAt: new Date(now()).toISOString(), format: r.format, count: r.rows.length, fields: fieldsOf(r.rows), pages: 1, truncated: false, rows: r.rows });
+        kept = true;
+      }
+      log({ kind: 'console', vendor: id, ok: true, detail: `HTTP ${r.status}: ${raw.length} chars${kept ? ' - saved as the cached data (this vendor limits how often it can be called)' : ''}`, ms: now() - t0 });
+      return { ok: true, request, ms: now() - t0, status: r.status, rawLength: raw.length, raw: raw.slice(0, 200_000), truncated: raw.length > 200_000, savedAsCache: kept,
+        paged: (s.rest.pagination?.type ?? 'none') !== 'none', parsed: r.parseError ? { error: red(r.parseError) } : { format: r.format, ...summarise(r.rows) } };
     }
     const op = operation || s.soap.operation;
     if (![s.soap.operation, s.soap.pingOperation].filter(Boolean).includes(op)) bad(`Only the configured operations can be called (${[s.soap.operation, s.soap.pingOperation].filter(Boolean).join(', ')})`);
@@ -467,7 +568,7 @@ export function createHub({
     const request = { endpoint: s.endpoint, soapAction: opInfo(s, op).soapAction, body };
     request.preview = `POST ${request.endpoint}\nSOAPAction: "${request.soapAction}"\n\n${body}`;
     let result;
-    try { result = await callOp(s, op, params); } catch (e) { const m = scrub(s, e.message); log({ kind: 'console', vendor: id, ok: false, detail: `${op}: ${m}` }); return { ok: false, request, ms: now() - t0, error: m }; }
+    try { result = await gated(s, () => callOp(s, op, params)); } catch (e) { const m = scrub(s, e.message); log({ kind: 'console', vendor: id, ok: false, detail: `${op}: ${m}` }); return { ok: false, request, ms: now() - t0, error: m }; }
     const raw = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
     let parsed;
     try { const p = parsePayload(result, { recordPath: s.response?.recordPath }); parsed = { format: p.format, ...summarise(p.rows) }; } catch (e) { parsed = { error: e.message }; }
@@ -519,7 +620,7 @@ export function createHub({
       return { ok: false, steps, summary: summary(s) };
     }
     const combos = choices.reduce((acc, c) => acc.flatMap((a) => c.map((v) => [...a, v])), [[]]).slice(0, 8);
-    let win = null, lastErr = '';
+    let win = null, lastErr = '', rateStopped = false;
     for (const [n, combo] of combos.entries()) {
       try {
         const r = await acquire(s, new Map(refs.map((ref, i) => [ref, combo[i]])));
@@ -527,9 +628,12 @@ export function createHub({
         win = { combo, ...r };
         step(refs.length ? 'Log in' : 'Fetch', true, `${refs.length > 1 || combos.length > 1 ? `Attempt ${n + 1} of ${combos.length}: ` : ''}${r.rows.length} items (${r.format}${r.pages > 1 ? `, ${r.pages} pages` : ''})`);
         break;
-      } catch (e) { lastErr = e.message; }
+      } catch (e) {
+        if (e.code === 'rate_limited' && n > 0) { rateStopped = true; break; } // keep the real error of the attempt that was made
+        lastErr = e.message;
+      }
     }
-    if (!win) { step('Log in', false, `${combos.length} credential combination(s) failed. Last response: ${lastErr}`); log({ kind: 'setup', vendor: id, ok: false, detail: lastErr }); return { ok: false, steps, summary: summary(s) }; }
+    if (!win) { step('Log in', false, rateStopped ? `Attempt 1 failed: ${lastErr}. The other ${combos.length - 1} saved credential combination(s) were not tried because ${s.name} allows only one request every ${Math.round(s.rateLimit.minIntervalSeconds / 60) || 1} minutes. Correct the credentials, wait, and run auto-setup again.` : `${combos.length} credential combination(s) failed. Last response: ${lastErr}`); log({ kind: 'setup', vendor: id, ok: false, detail: lastErr }); return { ok: false, steps, summary: summary(s) }; }
 
     // 4. Remember the winning credentials, save the data, suggest the mapping, go live.
     refs.forEach((r, i) => { if (win.combo[i] !== envVal(r.env)) { setCredential(id, r.env, win.combo[i]); step('Credentials', true, `Working value for ${r.env} was an alternate - now saved as the primary`); } });

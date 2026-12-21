@@ -1,0 +1,37 @@
+{
+  "id": "ankit-gems",
+  "name": "Ankit Gems",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "https://agsoftbackend.ankitgems.com/api/client/v1/stocks/stockDetailClient",
+  "rest": {
+    "method": "POST",
+    "auth": {
+      "type": "login",
+      "url": "https://agsoftbackend.ankitgems.com/api/client/v1/auth/login",
+      "bodyType": "json",
+      "fields": [
+        { "name": "data.userName", "env": "ANKIT_GEMS_USERNAME" },
+        { "name": "data.password", "env": "ANKIT_GEMS_PASSWORD" }
+      ],
+      "tokenPath": "data.token",
+      "headerName": "Authorization",
+      "prefix": "Bearer "
+    },
+    "query": [],
+    "headers": [],
+    "body": { "type": "json", "fields": [], "template": { "data": {} } },
+    "pagination": { "type": "none" }
+  },
+  "response": { "recordPath": null },
+  "fieldMap": {},
+  "cache": { "ttlSeconds": 900 },
+  "timeoutSeconds": 180,
+  "notes": [
+    "Two-step login: POST the username/password to the login URL, read data.token from the reply, then send it as 'Authorization: Bearer <token>' on the stock request. The hub does this automatically once per refresh.",
+    "Credentials have NOT been supplied yet. Set ANKIT_GEMS_USERNAME and ANKIT_GEMS_PASSWORD on the Credentials tab.",
+    "The supplier document does not show the layout of the 'data' object in the stock reply; the hub finds the first list of stones automatically. If it picks the wrong list, set a Record path on the Connection tab.",
+    "Pagination is optional per the supplier ({\"data\":{\"page\":1,\"limit\":500}}). It starts OFF; if auto-setup warns that the count looks like one page, switch Pagination to 'Page number', 'Send page numbers in' = JSON body, page parameter data.page, page-size parameter data.limit.",
+    "Not verified against the live service: this sandbox cannot reach ankitgems.com."
+  ]
+}

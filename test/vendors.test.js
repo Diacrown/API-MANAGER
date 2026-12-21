@@ -1,0 +1,171 @@
+// Ankit Gems (login -> token -> POST) and Glow Star (login in the URL path, one request per 5 minutes), run against local mocks with FAKE credentials.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startRestMock, FAKE } from '../scripts/mock-rest.js';
+import { createHub } from '../src/hub.js';
+import { setPath } from '../src/rest.js';
+import { suggestMapping } from '../src/mapping.js';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shipped = (id) => JSON.parse(fs.readFileSync(path.join(ROOT, 'suppliers', id, 'supplier.json'), 'utf8'));
+
+async function rig(id, patch, env, { rows = 120, now } = {}) {
+  const mock = await startRestMock({ rows });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const cfg = patch(shipped(id), mock.base);
+  fs.mkdirSync(path.join(dir, 'suppliers', id), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'suppliers', id, 'supplier.json'), JSON.stringify(cfg, null, 2));
+  const mk = () => createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env, ...(now ? { now } : {}) });
+  const hub = mk();
+  return { mock, dir, hub, mk, close: () => mock.srv.close() };
+}
+const toAnkit = (c, base) => { c.endpoint = `${base}/auth/stocks`; c.rest.auth.url = `${base}/auth/login`; return c; };
+const toGlow = (c, base) => { c.endpoint = `${base}/cp/GetInventory/{username}/{password}`; return c; };
+
+test('shipped vendor folders load cleanly and name the right credentials', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const hub = createHub({ suppliersDir: path.join(ROOT, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  assert.deepEqual(hub.problems(), []);
+  const names = (id) => hub.summary(hub.get(id)).credentials.map((c) => c.env).sort();
+  assert.deepEqual(names('ankit-gems'), ['ANKIT_GEMS_PASSWORD', 'ANKIT_GEMS_USERNAME']);
+  assert.deepEqual(names('glow-star'), ['GLOW_STAR_PASSWORD', 'GLOW_STAR_USERNAME']);
+  assert.equal(hub.get('glow-star').rateLimit.minIntervalSeconds, 300);
+  for (const id of ['ankit-gems', 'glow-star']) { assert.ok(fs.existsSync(path.join(ROOT, 'suppliers', id, 'API.md'))); assert.ok(fs.readdirSync(path.join(ROOT, 'suppliers', id, 'source')).some((f) => f.endsWith('.pdf'))); }
+});
+
+test('Ankit Gems: logs in, uses the token, sends {"data":{}}, never leaks the token', async () => {
+  const t = await rig('ankit-gems', toAnkit, { ANKIT_GEMS_USERNAME: FAKE.user, ANKIT_GEMS_PASSWORD: FAKE.pass });
+  try {
+    const r = await t.hub.autoSetup('ankit-gems');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal(t.hub.get('ankit-gems').status, 'live');
+    const s = await t.hub.getStock('ankit-gems', { limit: 5 });
+    assert.equal(s.count, 120); assert.ok('stockId' in s.items[0], 'auto-mapped stock_no -> stockId');
+    assert.deepEqual(t.mock.stats.bodies[0], { data: {} }, 'un-paged request body is exactly {"data":{}}');
+    assert.equal(t.mock.stats.logins, 1, 'one login for the whole fetch');
+    const everything = JSON.stringify(t.hub.events()) + fs.readdirSync(path.join(t.dir, 'snap')).map((f) => fs.readFileSync(path.join(t.dir, 'snap', f), 'utf8')).join('');
+    assert.ok(!everything.includes(FAKE.sessionToken) && !everything.includes(FAKE.pass), 'token and password are not in the activity log or snapshot');
+  } finally { t.close(); }
+});
+
+test('Ankit Gems: paging inside the JSON body (data.page / data.limit) merges every page; one login for all pages', async () => {
+  const t = await rig('ankit-gems', toAnkit, { ANKIT_GEMS_USERNAME: FAKE.user, ANKIT_GEMS_PASSWORD: FAKE.pass });
+  try {
+    t.hub.update('ankit-gems', { rest: { pagination: { type: 'page', in: 'body', param: 'data.page', sizeParam: 'data.limit', size: 50, start: 1 } } });
+    const r = await t.hub.autoSetup('ankit-gems');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal((await t.hub.getStock('ankit-gems', { limit: 1 })).count, 120);
+    assert.deepEqual(t.mock.stats.bodies.map((b) => b.data.page), [1, 2, 3]);
+    assert.ok(t.mock.stats.bodies.every((b) => b.data.limit === 50));
+    assert.equal(t.mock.stats.logins, 1);
+  } finally { t.close(); }
+});
+
+test('Ankit Gems: bad login says why; a reply without a token says where it looked', async () => {
+  const t = await rig('ankit-gems', toAnkit, { ANKIT_GEMS_USERNAME: FAKE.user, ANKIT_GEMS_PASSWORD: 'wrong-pass' });
+  try {
+    const r = await t.hub.autoSetup('ankit-gems');
+    assert.equal(r.ok, false); assert.match(JSON.stringify(r.steps), /Login rejected: Invalid credentials/);
+    assert.equal(t.hub.get('ankit-gems').status, 'unverified');
+  } finally { t.close(); }
+  const t2 = await rig('ankit-gems', (c, base) => { toAnkit(c, base); c.rest.auth.url = `${base}/auth/login-nodata`; return c; }, { ANKIT_GEMS_USERNAME: FAKE.user, ANKIT_GEMS_PASSWORD: FAKE.pass });
+  try { const r = await t2.hub.autoSetup('ankit-gems'); assert.match(JSON.stringify(r.steps), /no token was found at \\"data\.token\\"/); } finally { t2.close(); }
+});
+
+test('Ankit Gems: console preview shows both steps with secrets masked', async () => {
+  const t = await rig('ankit-gems', toAnkit, { ANKIT_GEMS_USERNAME: FAKE.user, ANKIT_GEMS_PASSWORD: FAKE.pass });
+  try {
+    const r = await t.hub.testCall('ankit-gems');
+    assert.equal(r.ok, true);
+    assert.match(r.request.preview, /# 1\. log in/); assert.match(r.request.preview, /# 2\. fetch/); assert.match(r.request.preview, /Authorization: Bearer \*{8}/);
+    assert.ok(!r.request.preview.includes(FAKE.pass) && !r.request.preview.includes(FAKE.user) && !r.request.preview.includes(FAKE.sessionToken) && !String(r.raw).includes(FAKE.sessionToken));
+    assert.equal(r.parsed.count, 120);
+  } finally { t.close(); }
+});
+
+test('Glow Star: login in the URL path is URL-encoded; fields map to net price / list price correctly', async () => {
+  const t = await rig('glow-star', toGlow, { GLOW_STAR_USERNAME: FAKE.user, GLOW_STAR_PASSWORD: FAKE.oddPass });
+  try {
+    const r = await t.hub.autoSetup('glow-star');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.ok(t.mock.stats.paths[0].endsWith('/cp/GetInventory/demo-user/p%40ss%20w%2Ford%231%26x'), t.mock.stats.paths[0]);
+    const fm = t.hub.get('glow-star').fieldMap;
+    assert.equal(fm.Dcaret, 'pricePerCarat'); assert.equal(fm.NetDollar, 'totalPrice'); assert.equal(fm.Rap, 'rapPrice'); assert.equal(fm.TotalDepth, 'depthPct'); assert.equal(fm.Loat_NO, 'stockId'); assert.equal(fm.Weight, 'carat');
+    const it = (await t.hub.getStock('glow-star', { limit: 1 })).items[0];
+    assert.equal(it.pricePerCarat, 649); assert.ok(it.totalPrice > 0 && it.stockId && it.depth === 3.1 && it.depthPct === 60.8);
+    const log = JSON.stringify(t.hub.events());
+    assert.ok(!log.includes(FAKE.oddPass) && !log.includes('p%40ss'), 'the password never reaches the activity log');
+  } finally { t.close(); }
+});
+
+test('Glow Star: the five-minute rule is enforced - extra refreshes make no vendor call and cached data is kept', async () => {
+  let clock = Date.parse('2026-01-01T00:00:00Z');
+  const t = await rig('glow-star', toGlow, { GLOW_STAR_USERNAME: FAKE.user, GLOW_STAR_PASSWORD: FAKE.pass }, { now: () => clock });
+  try {
+    assert.equal((await t.hub.autoSetup('glow-star')).ok, true);
+    assert.equal(t.mock.stats.calls, 1);
+    clock += 60_000; // one minute later
+    const again = await t.hub.refresh('glow-star');
+    assert.equal(again.cache, 'stale'); assert.match(again.reason, /one request every 5 minutes/);
+    assert.equal(again.count, 25, 'cached list is still served');
+    assert.equal((await t.hub.testCall('glow-star')).ok, false, 'console test call is gated too');
+    assert.equal(t.mock.stats.calls, 1, 'the vendor was not called again');
+    // a restart does not reset the clock (it uses the saved snapshot time)
+    const hub2 = t.mk(); assert.equal((await hub2.refresh('glow-star')).cache, 'stale'); assert.equal(t.mock.stats.calls, 1);
+    clock += 5 * 60_000; // past the 5-minute mark
+    const ok = await t.hub.refresh('glow-star');
+    assert.equal(ok.cache, 'miss'); assert.equal(t.mock.stats.calls, 2);
+  } finally { t.close(); }
+});
+
+test('validation: path credentials, login settings, unsafe names and reserved variables', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const hub = createHub({ suppliersDir: path.join(dir, 's'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  // placeholders get credential slots automatically on create
+  hub.create({ id: 'path-vendor', name: 'P', protocol: 'rest', endpoint: 'https://x.example/api/Get/{username}/{password}' });
+  const v = hub.get('path-vendor');
+  assert.deepEqual(v.rest.pathParams.map((p) => [p.name, p.env]), [['username', 'PATH_VENDOR_USERNAME'], ['password', 'PATH_VENDOR_PASSWORD']]);
+  assert.throws(() => hub.update('path-vendor', { endpoint: 'https://x.example/{token}/x' }), /no path credential named "token"/);
+  assert.throws(() => hub.update('path-vendor', { endpoint: 'https://{username}.example/x' }), /may only be used in the path/);
+  assert.throws(() => hub.update('path-vendor', { rest: { pathParams: [{ name: 'username', env: 'ADMIN_PASSWORD' }] } }), /reserved/);
+  assert.throws(() => hub.update('path-vendor', { rateLimit: { minIntervalSeconds: -3 } }), /1-86400/);
+  hub.update('path-vendor', { rateLimit: { minIntervalSeconds: 300 } }); assert.equal(hub.get('path-vendor').rateLimit.minIntervalSeconds, 300);
+  hub.update('path-vendor', { rateLimit: { minIntervalSeconds: null } }); assert.equal('rateLimit' in hub.get('path-vendor'), false);
+  // login auth
+  const mk = (auth) => { hub.update('path-vendor', { endpoint: 'https://x.example/a', rest: { auth } }); return hub.get('path-vendor'); };
+  assert.throws(() => mk({ type: 'login', url: 'not a url', fields: [{ name: 'u', env: 'X_USER' }] }), /Login URL/);
+  assert.throws(() => mk({ type: 'login', url: 'https://x.example/l', fields: [] }), /1-6 fields/);
+  assert.throws(() => mk({ type: 'login', url: 'https://x.example/l', fields: [{ name: '__proto__.admin', value: '1' }] }), /not an allowed name/);
+  assert.throws(() => mk({ type: 'login', url: 'https://x.example/l', fields: [{ name: 'u', env: 'AWS_SECRET_ACCESS_KEY' }] }), /reserved/);
+  assert.throws(() => mk({ type: 'login', url: 'https://x.example/l', fields: [{ name: 'u', env: 'X_USER' }], template: { constructor: 1 } }), /not an allowed key/);
+  const ok = mk({ type: 'login', url: 'https://x.example/l', fields: [{ name: 'data.u', env: 'X_USER' }, { name: 'data.p', env: 'X_PASS' }], template: { data: {} } });
+  assert.deepEqual([ok.rest.auth.tokenPath, ok.rest.auth.headerName, ok.rest.auth.prefix], ['data.token', 'Authorization', 'Bearer ']);
+  assert.deepEqual(hub.summary(ok).credentials.map((c) => c.env).sort(), ['PATH_VENDOR_PASSWORD', 'PATH_VENDOR_USERNAME', 'X_PASS', 'X_USER']);
+  // an edit that does not mention the template keeps it
+  hub.update('path-vendor', { rest: { auth: { type: 'login', url: 'https://x.example/l2', fields: [{ name: 'data.u', env: 'X_USER' }] } } });
+  assert.deepEqual(hub.get('path-vendor').rest.auth.template, { data: {} });
+  // body template preserved across edits that omit it
+  hub.update('path-vendor', { rest: { method: 'POST', body: { type: 'json', fields: [], template: { data: {} } } } });
+  hub.update('path-vendor', { rest: { body: { type: 'json', fields: [{ name: 'data.q', value: '1' }] } } });
+  assert.deepEqual(hub.get('path-vendor').rest.body.template, { data: {} });
+});
+
+test('setPath builds nested JSON and refuses prototype pollution', () => {
+  assert.deepEqual(setPath({}, 'data.userName', 'x'), { data: { userName: 'x' } });
+  assert.deepEqual(setPath({ data: {} }, 'data.page', 2), { data: { page: 2 } });
+  for (const bad of ['__proto__.polluted', 'a.constructor.b', 'prototype']) assert.throws(() => setPath({}, bad, 1), /Invalid field path/);
+  assert.equal({}.polluted, undefined);
+});
+
+test('mapping: real field names from the three supplier documents', () => {
+  const ankit = suggestMapping(['srNo', 'FinishNo', 'packetNo', 'status', 'diamondImage', 'certificateImage', 'video', 'shape', 'carat', 'price', 'depthPer', 'tablePer', 'depth', 'certificateNo', 'keyToSymbol', 'crownAvg', 'pavillionDepth']);
+  assert.equal(ankit.FinishNo, 'stockId'); assert.equal(ankit.depthPer, 'depthPct'); assert.equal(ankit.tablePer, 'tablePct');
+  assert.ok(!('depth' in ankit), 'depth (mm) stays depth and is never confused with depth %');
+  assert.equal(ankit.diamondImage, 'imageUrl'); assert.equal(ankit.certificateImage, 'certificateUrl'); assert.equal(ankit.crownAvg, 'crownAngle');
+  // a vendor with both a list "Rate" and a "NetRate": the net one becomes the price
+  assert.deepEqual(Object.entries(suggestMapping(['Rate', 'NET_RATE', 'NET_VALUE', 'DISC_PER'])).sort(), [['DISC_PER', 'discount'], ['NET_RATE', 'pricePerCarat'], ['NET_VALUE', 'totalPrice']]);
+});

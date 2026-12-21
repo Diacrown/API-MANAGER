@@ -1,7 +1,7 @@
 // A stand-in REST vendor for tests and `npm run demo`. All credentials here are fake. NOT a real vendor.
 import http from 'node:http';
 
-export const FAKE = { token: 'demo-token', apiKey: 'demo-key', user: 'demo-user', pass: 'demo-pass' };
+export const FAKE = { token: 'demo-token', apiKey: 'demo-key', user: 'demo-user', pass: 'demo-pass', sessionToken: 'session-abc', oddPass: 'p@ss w/ord#1&x' };
 const SHAPES = ['Round', 'Oval', 'Pear', 'Cushion'];
 
 export const makeRows = (n) => Array.from({ length: n }, (_, i) => ({
@@ -9,9 +9,10 @@ export const makeRows = (n) => Array.from({ length: n }, (_, i) => ({
   price: 1500 + (i % 50) * 40, city: ['Mumbai', 'Surat'][i % 2],
 }));
 
-export function startRestMock({ port = 0, rows = 120, pageSize = 50 } = {}) {
+export function startRestMock({ port = 0, rows = 120, pageSize = 50, minIntervalMs = 0 } = {}) {
   const all = makeRows(rows);
-  const stats = { calls: 0, last: null, paths: [] };
+  const stats = { calls: 0, last: null, paths: [], logins: 0, bodies: [] };
+  let lastInventoryCall = 0;
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     stats.calls++; stats.paths.push(req.url); stats.last = { headers: req.headers, url: req.url };
@@ -31,6 +32,36 @@ export function startRestMock({ port = 0, rows = 120, pageSize = 50 } = {}) {
         if (j.user !== FAKE.user || j.password !== FAKE.pass || !String(req.headers['content-type']).includes('json')) return json(401, { error: 'bad login' });
         json(200, { result: { stones: all.slice(0, 10) } });
       });
+    }
+    // --- "log in, get a token, then fetch" vendor (shape modelled on a documented client API; all values fake)
+    if (path === '/auth/login' && req.method === 'POST') {
+      let b = ''; req.on('data', (c) => (b += c)); return req.on('end', () => {
+        stats.logins++; let j = {}; try { j = JSON.parse(b); } catch {}
+        const d = j.data ?? {};
+        if (d.userName !== FAKE.user || d.password !== FAKE.pass) return json(200, { success: false, statusCode: 401, message: 'Invalid credentials' });
+        json(200, { success: true, statusCode: 200, data: { token: FAKE.sessionToken, userDetails: { name: 'demo' } }, message: 'Congratulations! You have successfully logged in.' });
+      });
+    }
+    if (path === '/auth/login-nodata' && req.method === 'POST') return json(200, { success: true, data: {} });
+    if (path === '/auth/stocks' && req.method === 'POST') {
+      let b = ''; req.on('data', (c) => (b += c)); return req.on('end', () => {
+        let j = {}; try { j = JSON.parse(b); } catch {}
+        stats.bodies.push(j);
+        if (req.headers.authorization !== `Bearer ${FAKE.sessionToken}`) return json(404, { success: false, statusCode: 404, message: 'You are not allowed to perform this action!' });
+        const d = j.data ?? {};
+        if (d.page) return json(200, { success: true, statusCode: 200, data: { stocks: slice((d.page - 1) * d.limit, d.limit), total: all.length } });
+        json(200, { success: true, statusCode: 200, data: { stocks: all, total: all.length } });
+      });
+    }
+    // --- vendor with the login inside the URL path and a "one request per interval" rule
+    const inv = path.match(/^\/cp\/(GetInventory|DownloadInventoryFile)\/([^/]+)\/([^/]+)$/);
+    if (inv) {
+      if (minIntervalMs && Date.now() - lastInventoryCall < minIntervalMs) { lastInventoryCall = Date.now(); return json(429, { message: 'Only one request every five minutes is allowed' }); }
+      lastInventoryCall = Date.now();
+      const [u1, p1] = [decodeURIComponent(inv[2]), decodeURIComponent(inv[3])];
+      if (u1 !== FAKE.user || (p1 !== FAKE.pass && p1 !== FAKE.oddPass)) return json(401, { message: 'Invalid user' });
+      if (inv[1] === 'DownloadInventoryFile') { res.writeHead(200, { 'Content-Type': 'text/csv' }); return res.end(['Loat_NO,Weight,Shape', ...all.slice(0, 20).map((r) => `${r.stock_no},${r.weight},${r.shape}`)].join('\n')); }
+      return json(200, all.slice(0, 25).map((r) => ({ Loat_NO: r.stock_no, Status: 'Available', Shape: r.shape.toUpperCase(), Weight: r.weight, Color: r.colour, Clarity: r.purity, Depth: 3.1, TotalDepth: 60.8, Table: 59, Rap: 1100, Discount: -41, Dcaret: 649, NetDollar: +(649 * r.weight).toFixed(2), Location: 'HK' })));
     }
     if (!authed) return json(401, { error: 'unauthorized' });
 
