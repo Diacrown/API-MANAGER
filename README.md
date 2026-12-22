@@ -20,6 +20,7 @@ Install [Node.js LTS](https://nodejs.org/en/download) once, then **double-click*
 The first time it installs its components (about a minute), starts the hub and opens **http://localhost:8787/admin/** in your browser. The browser asks you to **choose an admin password** (only possible from this computer). After that it is just sign-in.
 
 * Keep the black window open while you use it — closing it stops the hub. Double-clicking again while it runs just reopens the browser.
+* **Desktop icon (Windows):** double-click `scripts\windows\create-desktop-shortcut.bat` once. It puts a blue diamond **Diacrown Stock Hub** icon on your Desktop and in the Start menu (right-click it → *Pin to taskbar*). Clicking the icon starts the hub in the background if it is not running (no black window) and opens the console in its own window. `scripts\windows\stop-hub.bat` stops the background hub. Run the shortcut script again if you move the folder. *Not yet tested on Windows.*
 * **Start automatically at sign-in (Windows):** double-click `scripts\windows\install-autostart.bat` (undo with `remove-autostart.bat`). *Not yet tested on Windows.*
 * **Always on, for your website and partners:** run it on a server instead — see "Putting it online" below. Then there is nothing to start.
 
