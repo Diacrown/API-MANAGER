@@ -40,6 +40,7 @@ const DICT = {
 };
 const LOOKUP = new Map(); // word -> { canon, rank }
 for (const [canon, words] of Object.entries(DICT)) words.split(' ').forEach((w, rank) => { if (!LOOKUP.has(w)) LOOKUP.set(w, { canon, rank }); });
+export const normName = (s) => String(s).toLowerCase().replace(/%/g, 'pct').replace(/[^a-z0-9]/g, '');
 const norm = (s) => s.toLowerCase().replace(/%/g, 'pct').replace(/[^a-z0-9]/g, ''); // "Depth %" is the percentage, not the millimetre depth
 
 export function suggestMapping(fields) {
@@ -56,4 +57,5 @@ export function suggestMapping(fields) {
   }
   return out;
 }
+export const PRICE_WORDS = new Set(['pricePerCarat', 'totalPrice', 'rapPrice', 'discount'].flatMap((k) => DICT[k].split(' ')));
 export const CANONICAL_FIELDS = Object.keys(DICT);

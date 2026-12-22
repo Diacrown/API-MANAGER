@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSoap, inspectWsdl, buildEnvelope } from './soap.js';
 import { parsePayload } from './parse.js';
-import { suggestMapping } from './mapping.js';
+import { suggestMapping, normName, PRICE_WORDS } from './mapping.js';
 import { writeEnvVar } from './envfile.js';
 import { fetchRest, buildRequest, buildLoginRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
 
@@ -56,6 +56,7 @@ export const fieldsOf = (rows) => {
 export function createHub({
   suppliersDir = process.env.SUPPLIERS_DIR || path.join(ROOT, 'suppliers'),
   snapshotDir = path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'snapshots'),
+  pricingFile = path.join(path.dirname(snapshotDir), 'pricing.json'),
   envFile = process.env.ENV_FILE || path.join(ROOT, '.env'),
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -64,6 +65,7 @@ export function createHub({
   const memo = new Map();
   const mappedMemo = new Map();
   const inflight = new Map();
+  let pricingMemo = null;
   const events = [];
   const log = (e) => { events.unshift({ ts: new Date(now()).toISOString(), ...e }); events.length = Math.min(events.length, 300); };
 
@@ -124,7 +126,7 @@ export function createHub({
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
       https: s.endpoint.startsWith('https:') && (s.rest?.auth?.type !== 'login' || String(s.rest.auth.url).startsWith('https:')), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
-      credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`,
+      credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s),
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };
   };
@@ -280,6 +282,7 @@ export function createHub({
       if (ph.length && !/^https?:\/\/[^/{}?#]+\//i.test(o.endpoint)) bad('{placeholders} may only be used in the path (after the host name)');
       if (o.rest?.pagination?.in === 'body' && o.rest.pagination.type !== 'none' && !(o.rest.method === 'POST' && ['json', 'form'].includes(o.rest.body?.type))) bad('Page numbers can only go in the body of a POST request that has a JSON or form body - set the method and body, or send them in the URL instead');
     }
+    if (cfg.pricing !== undefined) { const pr = cleanPricing(cfg.pricing, base.pricing); if (pr) o.pricing = pr; else delete o.pricing; }
     if (cfg.timeoutSeconds !== undefined) { const n = Number(cfg.timeoutSeconds); if (!Number.isInteger(n) || n < 5 || n > 600) bad('Timeout must be 5-600 seconds'); o.timeoutSeconds = n; }
     if (cfg.response !== undefined) { const rp = cfg.response.recordPath; if (rp != null && (typeof rp !== 'string' || rp.length > 200)) bad('"recordPath" must be text'); o.response = { recordPath: rp || null }; }
     if (cfg.fieldMap !== undefined) {
@@ -475,20 +478,169 @@ export function createHub({
     memo.set(id, snap);
     mappedMemo.delete(id);
   }
-  function applyFieldMap(rows, map = {}, fields = []) {
+  function applyFieldMap(rows, map = {}, fields = [], dropRefused = null) {
     // Drop renames that would overwrite a column the vendor already has (or that two columns want the same name for).
-    const have = new Set(fields), used = new Set();
+    // A column that is missing from the first rows may still exist later, so whether "from" exists is decided per row below.
+    const have = new Set(fields), used = new Set(), refused = [];
     const entries = Object.entries(map).filter(([from, to]) => {
-      if (from === to || (have.size && !have.has(from)) || (have.has(to) && !(to in map)) || used.has(to)) return false;
+      if (from === to) return false;
+      if ((have.has(to) && !(to in map)) || used.has(to)) { if (dropRefused?.has(to)) refused.push(from); return false; }
       used.add(to); return true;
     });
-    if (!entries.length) return rows;
-    return rows.map((r) => { const o = { ...r }; for (const [from, to] of entries) if (from in o) { o[to] = o[from]; delete o[from]; } return o; });
+    if (!entries.length && !refused.length) return rows;
+    return rows.map((r) => { const o = { ...r }; for (const [from, to] of entries) if (from in o) { o[to] = o[from]; delete o[from]; } for (const from of refused) delete o[from]; return o; });
   }
+  // ---------- pricing: the markup added on top of what the vendor charges ----------
+  // The stored snapshot always keeps the vendor's own prices. The markup is applied when stock is read, so changing it takes effect at once, with no refetch.
+  const DEFAULT_MARKUP = { type: 'none', value: 0 };
+  function cleanMarkup(m, label = 'Markup') {
+    const type = m?.type ?? 'none';
+    if (!['none', 'percent', 'perCarat'].includes(type)) bad(`${label}: type must be none, percent or perCarat`);
+    if (type === 'none') return { ...DEFAULT_MARKUP };
+    const v = typeof m.value === 'number' ? m.value : typeof m.value === 'string' && /^\d+(\.\d+)?$/.test(m.value.trim()) ? Number(m.value) : NaN;
+    const max = type === 'percent' ? 1000 : 100000;
+    if (!Number.isFinite(v) || v < 0 || v > max) bad(`${label}: the value must be a number from 0 to ${max}${type === 'percent' ? ' (percent)' : ' (dollars per carat)'}`);
+    return { type, value: Math.round(v * 100) / 100 };
+  }
+  function cleanPricing(p, base) {
+    const keep = base?.hide; // an edit that does not mention the hidden columns keeps them
+    if (p === null) return keep?.length ? { mode: 'global', hide: keep } : undefined;
+    if (typeof p !== 'object' || Array.isArray(p)) bad('"pricing" must be an object');
+    const mode = p.mode ?? 'global';
+    if (!['global', 'custom'].includes(mode)) bad('Pricing mode must be global or custom');
+    const out = { mode };
+    if (mode === 'custom') out.markup = cleanMarkup(p.markup, 'This vendor\'s markup');
+    if (p.hide !== undefined) {
+      if (!Array.isArray(p.hide) || p.hide.length > 50 || p.hide.some((x) => typeof x !== 'string' || !x || x.length > 100)) bad('"hide" must be a list of column names');
+      if (p.hide.length) out.hide = [...new Set(p.hide)];
+    } else if (keep?.length) out.hide = keep;
+    return out;
+  }
+  /** No file yet = no markup. A file that exists but cannot be read or is invalid is a problem: the website is blocked (never served at cost) until it is fixed. */
+  function readPricing() {
+    if (pricingMemo) return pricingMemo;
+    let raw;
+    try { raw = fs.readFileSync(pricingFile, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return (pricingMemo = { global: DEFAULT_MARKUP }); return { global: DEFAULT_MARKUP, problem: `data/pricing.json cannot be read (${e.code ?? e.message})` }; }
+    try { return (pricingMemo = { global: cleanMarkup(JSON.parse(raw).global, 'Global markup') }); }
+    catch (e) { return { global: DEFAULT_MARKUP, problem: `data/pricing.json is damaged or invalid: ${e.message}` }; } // not memoised: fixed as soon as the file is
+  }
+  function setPricing(cfg) {
+    const global = cleanMarkup(cfg?.global, 'Global markup');
+    fs.mkdirSync(path.dirname(pricingFile), { recursive: true });
+    const tmp = `${pricingFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ global, updatedAt: new Date(now()).toISOString() }, null, 2) + '\n');
+    fs.renameSync(tmp, pricingFile);
+    pricingMemo = { global };
+    mappedMemo.clear();
+    log({ kind: 'admin', detail: `global markup set to ${global.type === 'none' ? 'none' : global.type === 'percent' ? `${global.value}%` : `$${global.value} per carat`}` });
+    return pricingMemo;
+  }
+  /** A vendor's own markup if it has one, else the global one. */
+  const INVALID = { type: 'invalid', value: 0 };
+  function effectiveMarkup(s) {
+    if (s.pricing?.mode === 'custom') {
+      try { return { ...cleanMarkup(s.pricing.markup, 'markup'), source: 'vendor' }; } catch { return { ...INVALID, source: 'vendor' }; } // a hand-edited bad value blocks the feed instead of selling at cost
+    }
+    const p = readPricing();
+    return p.problem ? { ...INVALID, source: 'global' } : { ...p.global, source: 'global' };
+  }
+  const isActive = (m) => m.type === 'percent' || m.type === 'perCarat' ? m.value > 0 : false;
+
+  function num(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string' || v.trim() === '') return null;
+    let s = v.trim().replace(/\b(usd|eur|gbp|inr|aud|cad|hkd|aed|chf|jpy)\b/gi, '').replace(/[$€£¥₹\s]/g, '');
+    s = /^\d+,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, ''); // "1200,50" is a decimal comma; "1,200" a thousands comma
+    const n = Number(s);
+    return s !== '' && Number.isFinite(n) ? n : null;
+  }
+  /** 'ok' = a usable price, 'none' = the vendor's "no price" (empty, 0, plain text like N/A), 'bad' = something that holds a price we cannot read. */
+  const priceKind = (v) => {
+    if (v === undefined || v === null || v === '') return 'none';
+    const n = num(v);
+    if (n !== null) return n > 0 ? 'ok' : n === 0 ? 'none' : 'bad';
+    if (typeof v === 'string') return /\d/.test(v) ? 'bad' : 'none';
+    return 'bad'; // objects, arrays, booleans
+  };
+  const r2 = (x) => Math.round(Number((x * 100).toPrecision(12))) / 100; // the toPrecision step removes floating-point noise before rounding
+  /** One stone with the markup added to pricePerCarat and totalPrice. Prices that are missing or zero (the vendor's "no price") are left alone. */
+  function markupItem(it, m) {
+    const o = { ...it };
+    if (!m || !isActive(m)) return o;
+    for (const k of ['pricePerCarat', 'totalPrice']) if (k in o && priceKind(o[k]) === 'bad') delete o[k]; // never publish a price we could not mark up
+    const ppc = num(o.pricePerCarat), tot = num(o.totalPrice);
+    const hasP = ppc > 0, hasT = tot > 0;
+    let nppc = ppc;
+    if (m.type === 'percent') {
+      const k = 1 + m.value / 100;
+      if (hasP) { nppc = r2(ppc * k); o.pricePerCarat = nppc; }
+      if (hasT) o.totalPrice = r2(tot * k);
+    } else {
+      if (hasP) { nppc = r2(ppc + m.value); o.pricePerCarat = nppc; }
+      if (hasT) {
+        const carat = num(o.carat) > 0 ? num(o.carat) : hasP ? tot / ppc : null;
+        if (carat) o.totalPrice = r2(tot + m.value * carat);
+        else delete o.totalPrice; // cannot be worked out, and the vendor's own total must not be published
+      }
+    }
+    // A discount-to-list figure would reveal the vendor's price. Recompute it from the new price, or remove it if that is not possible.
+    if ('discount' in o) {
+      const rap = num(o.rapPrice), d = num(o.discount);
+      if (hasP && rap > 0 && d !== null) {
+        if (Math.abs(d - (ppc / rap - 1) * 100) <= 1) o.discount = r2((nppc / rap - 1) * 100);
+        else if (Math.abs(d - (1 - ppc / rap) * 100) <= 1) o.discount = r2((1 - nppc / rap) * 100);
+        else delete o.discount;
+      } else delete o.discount;
+    }
+    return o;
+  }
+  /** What the website gets: markup added, and any columns the owner chose to hide removed. */
+  function publish(items, m, hide, map = {}) {
+    const active = isActive(m);
+    if (!active && !hide.length) return items;
+    // match case- and space-insensitively, and by the vendor's original column name as well as its renamed one
+    const hidden = new Set(hide.map(normName));
+    const gone = new Set([...hidden, ...Object.entries(map ?? {}).filter(([from]) => hidden.has(normName(from))).map(([, to]) => normName(to))]);
+    return items.map((it) => { const o = active ? markupItem(it, m) : { ...it }; if (gone.size) for (const k of Object.keys(o)) if (gone.has(normName(k))) delete o[k]; return o; });
+  }
+  const PRICEISH = /rate|price|value|amount|dollar|cost|disc|net|rap|usd|fob|margin|tot(al)?\b|cash|ask|bid|ppc|pcarat|dcaret|sell|buy|pay/i;
+  const SHOWN_PRICE = new Set(['pricePerCarat', 'totalPrice', 'rapPrice', 'discount']);
+  const looksLikePrice = (x) => !SHOWN_PRICE.has(x) && (PRICEISH.test(x) || PRICE_WORDS.has(normName(x)));
+  /** Everything the Pricing page needs: each vendor's setting, the effective markup, and which price-like columns would still be published as-is. */
+  function pricingOverview() {
+    return { global: readPricing().global, vendors: [...load().values()].map((s) => {
+      const snap = readSnapshot(s.id);
+      if (snap) view(s, snap);
+      const keys = snap ? [...(mappedMemo.get(s.id)?.keys ?? [])] : null;
+      const rawKeys = new Set(snap?.fields ?? []);
+      const hidden = s.pricing?.hide ?? [];
+      return { id: s.id, name: s.name, status: s.status, pricing: s.pricing ?? { mode: 'global' }, effective: effectiveMarkup(s),
+        priceMapped: keys ? { pricePerCarat: keys.includes('pricePerCarat'), totalPrice: keys.includes('totalPrice') } : null,
+        otherPriceColumns: keys ? keys.filter(looksLikePrice) : [], hidden,
+        staleHidden: snap ? hidden.filter((h) => !keys.some((k) => normName(k) === normName(h)) && !rawKeys.has(h)) : [] };
+    }), problem: readPricing().problem ?? null };
+  }
+  /** The public feed never goes out at cost: if a markup is set but cannot be applied, the vendor answers 503 until that is fixed. */
+  function assertPublishable(s, snap) {
+    const m = effectiveMarkup(s);
+    if (m.type === 'invalid') throw new HubError('Pricing settings are invalid - the feed is paused until they are fixed', 'pricing_not_ready', 503);
+    if (isActive(m) && snap.rows.length) {
+      const keys = mappedMemo.get(s.id)?.keys;
+      if (!keys?.has('pricePerCarat') && !keys?.has('totalPrice')) throw new HubError('A markup is set but this vendor\'s price columns are not mapped - the feed is paused until they are', 'pricing_not_ready', 503);
+    }
+  }
+  const previewMarkup = ({ markup, item } = {}) => markupItem(item && typeof item === 'object' ? item : {}, cleanMarkup(markup, 'Markup'));
+
   function view(s, snap) {
-    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}`;
+    const mk = effectiveMarkup(s), hide = s.pricing?.hide ?? [];
+    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${mk.type}:${mk.value}|${hide.join(',')}`;
     let m = mappedMemo.get(s.id);
-    if (m?.key !== key) { m = { key, items: applyFieldMap(snap.rows, s.fieldMap, snap.fields), fields: [] }; m.fields = fieldsOf(m.items); mappedMemo.set(s.id, m); }
+    if (m?.key !== key) {
+      const items = publish(applyFieldMap(snap.rows, s.fieldMap, snap.fields, isActive(mk) ? SHOWN_PRICE : null), mk, hide, s.fieldMap);
+      m = { key, items, fields: [], keys: new Set() };
+      for (const r of items) for (const k of Object.keys(r)) m.keys.add(k); // every column in every row (the 50-row sample can miss late ones)
+      m.fields = fieldsOf(items); mappedMemo.set(s.id, m);
+    }
     return { supplier: s.id, fetchedAt: snap.fetchedAt, format: snap.format, count: snap.count, rawFields: snap.fields, fields: m.fields, items: m.items };
   }
 
@@ -508,17 +660,21 @@ export function createHub({
   }
 
   /** Cached stock: fresh snapshot if within TTL, else live fetch; falls back to a stale snapshot if the supplier is down. */
-  async function getStock(id, { force = false } = {}) {
-    const s = get(id);
+  async function getStock(id, { force = false, forPublic = false } = {}) {
+    let s = get(id);
     if (s.status === 'paused' || s.status === 'retired') throw new HubError(`${s.name} is ${s.status}`, 'vendor_disabled', 503);
     const ttl = (s.cache?.ttlSeconds ?? 900) * 1000;
     const snap = readSnapshot(id);
-    if (snap && !force && now() - Date.parse(snap.fetchedAt) < ttl) return { ...view(s, snap), cache: 'hit' };
+    const out = (snapshot, extra) => { const v = { ...view(s, snapshot), ...extra }; if (forPublic) assertPublishable(s, snapshot); return v; };
+    if (snap && !force && now() - Date.parse(snap.fetchedAt) < ttl) return out(snap, { cache: 'hit' });
     if (!inflight.has(id)) inflight.set(id, refresh(id).finally(() => inflight.delete(id)));
     try {
-      return { ...view(s, await inflight.get(id)), cache: 'miss' };
+      const fresh = await inflight.get(id);
+      s = get(id); // settings may have been changed while the vendor was being called
+      return out(fresh, { cache: 'miss' });
     } catch (e) {
-      if (snap) return { ...view(s, snap), cache: 'stale', warning: e.code === 'rate_limited' ? 'The vendor only allows a refresh every few minutes; serving the saved data' : 'The vendor could not be reached; serving the last good data', reason: e.message };
+      if (e instanceof HubError && e.code === 'pricing_not_ready') throw e;
+      if (snap) return out(snap, { cache: 'stale', warning: e.code === 'rate_limited' ? 'The vendor only allows a refresh every few minutes; serving the saved data' : 'The vendor could not be reached; serving the last good data', reason: e.message });
       throw e;
     }
   }
@@ -656,6 +812,7 @@ export function createHub({
 
   return {
     list, get, summary, load, problems: getProblems, create, update, archive, readDocs, saveDocs, setCredential, inspect, fetchRaw,
+    getPricing: () => readPricing(), setPricing, pricingOverview, previewMarkup,
     getStock, refresh: (id) => getStock(id, { force: true }), exportCsv, testCall, autoSetup, events: () => events, log,
     rawFields: (id) => readSnapshot(id)?.fields ?? [],
     suggest: (id) => suggestMapping((readSnapshot(id)?.fields) ?? []),

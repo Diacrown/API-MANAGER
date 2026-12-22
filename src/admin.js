@@ -52,6 +52,9 @@ export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
       if (p === '/me') return json(res, 200, { ok: true, baseUrl: env.PUBLIC_BASE_URL || null, canonicalFields: CANONICAL_FIELDS, envFileWritable: true });
       if (p === '/vendors' && req.method === 'GET') { const vendors = hub.list(); return json(res, 200, { vendors, problems: hub.problems() }); }
       if (p === '/vendors' && req.method === 'POST') return json(res, 201, hub.create(await readJson(req)));
+      if (p === '/pricing' && req.method === 'GET') return json(res, 200, hub.pricingOverview());
+      if (p === '/pricing' && req.method === 'PUT') { hub.setPricing(await readJson(req)); return json(res, 200, hub.pricingOverview()); }
+      if (p === '/pricing/preview' && req.method === 'POST') return json(res, 200, { item: hub.previewMarkup(await readJson(req)) });
       if (p === '/events') return json(res, 200, { events: hub.events() });
       if (p === '/keys' && req.method === 'GET') return json(res, 200, { keys: keys.list(), legacyEnvKey: Boolean(env.DIACROWN_API_KEY) });
       if (p === '/keys' && req.method === 'POST') { const b = await readJson(req); try { return json(res, 201, keys.create(b)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } }

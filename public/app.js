@@ -144,6 +144,7 @@ async function render() {
       h('button', { class: 'nav', onclick: () => go('#/new') }, h('span', {}, '＋'), h('span', { class: 'grow' }, 'Add vendor'))),
     h('div', { class: 'foot' },
       h('button', { class: `nav${r.page === 'home' ? ' active' : ''}`, onclick: () => go('#/home') }, 'Dashboard'),
+      h('button', { class: `nav${r.page === 'pricing' ? ' active' : ''}`, onclick: () => go('#/pricing') }, 'Pricing & markup'),
       h('button', { class: `nav${r.page === 'keys' ? ' active' : ''}`, onclick: () => go('#/keys') }, 'API keys'),
       h('button', { class: `nav${r.page === 'activity' ? ' active' : ''}`, onclick: () => go('#/activity') }, 'Activity log'),
       h('button', { class: 'nav', onclick: async () => { await api('POST', '/logout'); showLogin(); } }, 'Sign out')));
@@ -153,6 +154,7 @@ async function render() {
     if (r.page === 'vendor') await vendorPage(view, r.id, r.tab);
     else if (r.page === 'new') newVendorPage(view);
     else if (r.page === 'keys') await keysPage(view);
+    else if (r.page === 'pricing') await pricingPage(view);
     else if (r.page === 'activity') await activityPage(view);
     else await homePage(view);
   } catch (e) { mount(view, h('div', { class: 'banner bad' }, e.message)); }
@@ -172,11 +174,12 @@ async function homePage(view) {
     !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet — the public feed links return 401 until you ', h('a', { href: '#/keys' }, 'create a key'), '.'),
     h('div', { class: 'card' }, h('h2', {}, 'Vendors'),
       state.vendors.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' },
-        h('thead', {}, h('tr', {}, ['Vendor', 'Type', 'Status', 'Transport', 'Credentials', 'Last fetch', 'Items'].map((t) => h('th', {}, t)))),
+        h('thead', {}, h('tr', {}, ['Vendor', 'Type', 'Status', 'Transport', 'Credentials', 'Markup', 'Last fetch', 'Items'].map((t) => h('th', {}, t)))),
         h('tbody', {}, state.vendors.map((v) => h('tr', {},
           h('td', {}, h('a', { href: `#/vendor/${v.id}` }, v.name)), h('td', {}, v.protocol === 'rest' ? 'REST' : 'SOAP'), h('td', {}, badge(v.status)),
           h('td', {}, v.https ? h('span', { class: 'badge ok' }, 'https') : h('span', { class: 'badge warn' }, 'http')),
           h('td', {}, v.credentials.filter((c) => c.primary).every((c) => c.set) ? h('span', { class: 'badge ok' }, 'set') : h('span', { class: 'badge bad' }, 'missing')),
+          h('td', {}, h('a', { href: '#/pricing' }, markupText(v.markup)), v.markup.type !== 'none' && h('span', { class: 'hint' }, v.markup.source === 'vendor' ? ' (own)' : ' (global)')),
           h('td', {}, ago(v.lastFetch?.at)), h('td', {}, v.lastFetch?.count?.toLocaleString() ?? '—')))))) : h('p', { class: 'hint' }, 'Add your first vendor to get started.'),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => go('#/new') }, 'Add vendor'))));
 }
@@ -516,6 +519,70 @@ async function keysPage(view) {
     h('div', { class: 'card' }, h('h2', {}, 'Existing keys'), keys.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Label', 'Key', 'Vendors', 'Created', 'Last used', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, keys.map((k) => h('tr', {}, h('td', {}, k.label), h('td', {}, h('code', {}, `${k.prefix}…`)), h('td', {}, k.vendors.includes('*') ? 'All' : k.vendors.join(', ')), h('td', {}, ago(k.createdAt)), h('td', {}, ago(k.lastUsedAt)),
         h('td', {}, k.revealable ? h('button', { class: 'btn small', onclick: () => showKey(k) }, 'Show key') : h('span', { class: 'hint', title: 'Created before keys could be shown again. Create a new key and revoke this one.' }, 'can’t be shown'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
+}
+
+// ---------- pricing & markup ----------
+const MARKUP_TYPES = [['none', 'No markup'], ['percent', 'Percent (%)'], ['perCarat', 'Dollars per carat ($/ct)']];
+const markupText = (m) => (!m || m.type === 'none' ? 'None' : m.type === 'invalid' ? 'INVALID' : m.type === 'percent' ? `+${m.value}%` : `+$${m.value}/ct`);
+function markupEditor(initial) {
+  const type = h('select', {}, MARKUP_TYPES.map(([v, l]) => h('option', { value: v, selected: v === initial.type }, l)));
+  const value = inp(initial.type === 'none' ? '' : initial.value, { type: 'number', min: '0', step: '0.01', placeholder: 'e.g. 15' });
+  const sync = () => { value.disabled = type.value === 'none'; if (type.value === 'none') value.value = ''; };
+  type.addEventListener('change', sync); sync();
+  return { type, value, get: () => ({ type: type.value, value: value.value === '' ? '' : Number(value.value) }) };
+}
+async function pricingPage(view) {
+  const data = await api('GET', '/pricing');
+  // --- global
+  const g = markupEditor(data.global);
+  const saveG = h('button', { class: 'btn primary', onclick: () => busy(saveG, async () => { await api('PUT', '/pricing', { global: g.get() }); toast('Global markup saved'); reload(); }) }, 'Save global markup');
+  const pc = inp('1000', { type: 'number', min: '0' }), ct = inp('1.5', { type: 'number', min: '0', step: '0.01' }), out = h('p', { class: 'hint' });
+  let seq = 0, timer;
+  const preview = () => { clearTimeout(timer); timer = setTimeout(runPreview, 250); };
+  const runPreview = async () => {
+    const mine = ++seq, p = Number(pc.value), c = Number(ct.value);
+    if (g.type.value !== 'none' && g.value.value === '') { out.textContent = 'Enter an amount to see the result.'; return; }
+    try { const r = (await api('POST', '/pricing/preview', { markup: g.get(), item: { pricePerCarat: p, carat: c, totalPrice: Math.round(p * c * 100) / 100 } })).item; if (mine !== seq) return; out.textContent = `Vendor price $${p}/ct (total $${Math.round(p * c * 100) / 100}) becomes $${r.pricePerCarat}/ct (total $${r.totalPrice}) on your site.`; }
+    catch (e) { if (mine === seq) out.textContent = e.message; }
+  };
+  for (const el of [g.type, g.value, pc, ct]) el.addEventListener('input', preview);
+  runPreview();
+  // --- one card per vendor
+  const cards = data.vendors.map((v) => {
+    const own = v.pricing.mode === 'custom';
+    const mode = h('select', {}, [['global', `Follow the global markup (${markupText(data.global)})`], ['custom', 'Use its own markup']].map(([val, l]) => h('option', { value: val, selected: val === v.pricing.mode }, l)));
+    const ed = markupEditor(own ? v.pricing.markup : { type: 'percent', value: '' });
+    const box = h('div', { class: 'row' }, ed.type, ed.value);
+    const toggle = () => box.classList.toggle('hidden', mode.value !== 'custom');
+    mode.addEventListener('change', toggle); toggle();
+    const pricing = (hide) => ({ mode: v.pricing.mode, ...(v.pricing.markup ? { markup: v.pricing.markup } : {}), hide });
+    const save = h('button', { class: 'btn primary', onclick: () => busy(save, async () => {
+      await api('PUT', `/vendors/${v.id}`, { pricing: mode.value === 'custom' ? { mode: 'custom', markup: ed.get() } : { mode: 'global' } });
+      toast(`${v.name}: markup saved`); reload();
+    }) }, 'Save');
+    const active = !['none', 'invalid'].includes(v.effective.type);
+    const unmapped = v.priceMapped && !v.priceMapped.pricePerCarat && !v.priceMapped.totalPrice;
+    return h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('h2', { class: 'grow' }, v.name), badge(v.status), h('span', { class: `badge ${active ? 'ok' : 'off'}` }, `${markupText(v.effective)} · ${v.effective.source === 'vendor' ? 'own setting' : 'global'}`)),
+      h('div', { class: 'fgrid' }, field('Markup for this vendor', mode), h('div', {}, box)),
+      active && unmapped && h('div', { class: 'banner bad' }, 'This vendor’s price columns are not mapped to “pricePerCarat” / “totalPrice”, so the markup cannot be added. The website feed for this vendor is paused (it answers “not configured yet”) until you map them in the vendor’s Field mapping tab, so nobody sees the vendor’s own prices.'),
+      active && v.otherPriceColumns.length > 0 && h('div', { class: 'banner warn' }, h('strong', {}, 'These other price-looking columns are published unchanged: '), v.otherPriceColumns.join(', '), '. If any of them is a cost price, hide it. ',
+        h('button', { class: 'btn small', onclick: async () => { try { await api('PUT', `/vendors/${v.id}`, { pricing: pricing([...v.hidden, ...v.otherPriceColumns]) }); toast('Columns hidden from the feed'); reload(); } catch (e) { fail(e); } } }, 'Hide these columns')),
+      v.effective.type === 'invalid' && h('div', { class: 'banner bad' }, 'This vendor’s pricing setting is invalid, so its feed is paused. Save a valid markup below.'),
+      v.staleHidden.length > 0 && h('div', { class: 'banner warn' }, `These hidden columns no longer match anything: ${v.staleHidden.join(', ')}. If a column was renamed, hide it again under its new name.`),
+      v.hidden.length > 0 && h('p', { class: 'hint' }, `Hidden from the feed: ${v.hidden.join(', ')}. `, h('button', { class: 'btn small', onclick: async () => { try { await api('PUT', `/vendors/${v.id}`, { pricing: pricing([]) }); toast('Columns shown again'); reload(); } catch (e) { fail(e); } } }, 'Show them again')),
+      h('div', { class: 'row' }, save));
+  });
+  mount(view,
+    h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Pricing & markup'), h('div', { class: 'sub' }, 'Add your margin on top of vendor prices. Your website and partners only ever receive the marked-up prices.'))),
+    data.problem && h('div', { class: 'banner bad' }, h('strong', {}, 'The global pricing file has a problem, so the website feed is paused: '), data.problem, ' Save the global markup below to repair it.'),
+    h('div', { class: 'card' }, h('h2', {}, 'Global markup'),
+      h('p', { class: 'hint' }, 'Applies to every vendor that does not have its own setting below. Added to the price per carat and the total price. Prices a vendor leaves empty or at 0 stay as they are.'),
+      h('div', { class: 'fgrid' }, field('Type', g.type), field('Amount', g.value)),
+      h('div', { class: 'row' }, saveG),
+      h('h3', {}, 'Try it'), h('div', { class: 'fgrid' }, field('Vendor price per carat ($)', pc), field('Carat', ct)), out),
+    h('h2', { class: 'sub' }, 'By vendor'), cards,
+    !data.vendors.length && h('p', { class: 'hint' }, 'No vendors yet.'));
 }
 
 // ---------- activity ----------

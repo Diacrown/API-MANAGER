@@ -34,8 +34,9 @@ Everything below is done **in the console**.
 | 2. Enter logins | vendor → **Credentials** | write-only; stored in `.env` (0600), never displayed again |
 | 3. **Run auto-setup** | vendor → **Overview** | SOAP: tests reachability, reads the WSDL and fixes SOAP names. REST: fetches every page. Both: tries every saved login (incl. alternates), detects XML/JSON/CSV and fields, suggests a field mapping, warns if the list looks like a single page, marks the vendor **live** |
 | 4. Review mapping | **Field mapping** | rename vendor columns to your standard names; applies instantly |
-| 5. Create an API key | **API keys** | shown once; optionally limited to chosen vendors |
-| 6. Copy the live links | vendor → **Overview** | URLs + curl/JS snippets, ready to paste |
+| 5. Set your markup | **Pricing & markup** | one **global** markup (percent, or dollars per carat) for every vendor, plus an optional **own markup per vendor**. Added to price per carat and total; the website only ever receives marked-up prices. The vendor's own prices stay untouched in the saved data, and a change applies instantly |
+| 6. Create an API key | **API keys** | can be shown again later (asks for your admin password); optionally limited to chosen vendors |
+| 7. Copy the live links | vendor → **Overview** | URLs + curl/JS snippets, ready to paste |
 
 Other tabs: **Connection** (all settings; SOAP: read WSDL · REST: auth, URL parameters, headers, body, pagination; archive vendor) · **Data** (search, page, refresh, export CSV) · **Console** (sandboxed test client: sends the real SOAP call server-side with secrets masked, shows request, raw response and parsed fields) · **Docs** (view/edit the vendor's `API.md`) · **Activity log**.
 
@@ -48,7 +49,7 @@ Other tabs: **Connection** (all settings; SOAP: read WSDL · REST: auth, URL par
 Not covered yet: FTP/SFTP drops, full OAuth2 flows (refresh tokens etc.; a simple "log in, get a token" call *is* covered), GraphQL. REST safety rules: redirects to a *different host* and next-links pointing elsewhere are refused (so credentials never leak), a vendor that ignores the page parameter cannot loop forever, and there is a max-pages cap (default 100).
 
 ## Public API (what your website calls)
-Send `x-api-key: <key>` (or `Authorization: Bearer <key>`).
+Prices in every response already include your markup (see **Pricing & markup**); the markup itself is never revealed. Map each vendor's price columns to `pricePerCarat` / `totalPrice` so the markup can be added. If a markup is set but those columns are not mapped (or the pricing file is damaged), that vendor's feed answers 503 instead of going out at cost. Other price-looking columns (for example a cost-price column) are flagged on the Pricing page and can be hidden with one click. Send `x-api-key: <key>` (or `Authorization: Bearer <key>`).
 
 | Endpoint | Returns |
 |---|---|
@@ -104,4 +105,4 @@ CLI equivalents still exist: `node src/cli.js list | inspect <id> | fetch <id> [
 * API keys are checked against a SHA-256 hash. An encrypted copy (AES-256-GCM) is also kept so you can click **Show key** later; it asks for your admin password again. The encryption secret is a file beside the key list (`data/api-keys.json.secret`, owner-only, never committed) - anyone who copies the whole `data/` folder could read the keys, so treat backups of it like `.env`. For stronger protection set `KEY_VAULT_SECRET` (any long random text, kept outside `data/`). If you change or lose it, old keys can no longer be shown - create new ones.
 * The console can call any URL you configure for a vendor — keep the admin password private.
 * First-time password setup is accepted only from the same computer (loopback, no proxy headers) and only while no password exists; on a server (`HOST` other than localhost) a password is generated instead.
-* Tests: `npm test` (about 61 tests against mock SOAP and REST vendors).
+* Tests: `npm test` (about 90 tests against mock SOAP and REST vendors).

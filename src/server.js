@@ -71,7 +71,7 @@ export function createServer({
       if (url.pathname === '/api/suppliers') return send(res, 200, { suppliers: hub.list().filter((v) => scope.includes('*') || scope.includes(v.id)).map(publicInfo) }, cors);
       if (vendor && url.pathname.startsWith('/api/suppliers/')) return send(res, 200, publicInfo(hub.summary(hub.get(vendor))), cors);
       if (vendor && url.pathname.startsWith('/api/stock/')) {
-        const snap = await hub.getStock(vendor, { force: url.searchParams.get('refresh') === '1' });
+        const snap = await hub.getStock(vendor, { force: url.searchParams.get('refresh') === '1', forPublic: true });
         const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '100', 10) || 100, 1), 1000);
         const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
         const { items, rawFields, reason, ...meta } = snap; // `reason` (upstream error detail) is for the admin console only
@@ -81,7 +81,7 @@ export function createServer({
     } catch (e) {
       // Never reveal upstream URLs, credential names or vendor error bodies to API-key holders: details live in the admin activity log.
       if (e instanceof HubError && ['unknown_supplier', 'vendor_disabled', 'invalid'].includes(e.code)) return send(res, e.status, { error: e.code, message: e.message }, cors);
-      if (e instanceof HubError && e.code === 'missing_credentials') return send(res, 503, { error: 'vendor_unavailable', message: 'This vendor is not configured yet' }, cors);
+      if (e instanceof HubError && ['missing_credentials', 'pricing_not_ready'].includes(e.code)) return send(res, 503, { error: 'vendor_unavailable', message: 'This vendor is not configured yet' }, cors);
       return send(res, 502, { error: 'upstream_error', message: 'The vendor could not be reached or returned an error. Please try again later.' }, cors);
     }
   };
