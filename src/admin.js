@@ -2,7 +2,17 @@
 import { HubError } from './hub.js';
 import { parseCookies } from './auth.js';
 import { CANONICAL_FIELDS } from './mapping.js';
+import { makeBackup } from './backup.js';
 
+/** Plain text body (a CSV file), with a size cap. */
+export const UPLOAD_LIMIT = 15_000_000; // a 15 MB CSV is roughly 150,000 stones and needs about 1 GB of memory to process
+async function readText(req, limit = UPLOAD_LIMIT) {
+  let size = 0; const chunks = [];
+  const tooBig = () => new HubError(`The file is larger than ${limit / 1_000_000} MB. Split it, or remove columns you do not need.`, 'too_large', 413);
+  if (Number(req.headers['content-length']) > limit) throw tooBig(); // refuse before reading anything
+  for await (const c of req) { size += c.length; if (size > limit) throw tooBig(); chunks.push(c); }
+  return Buffer.concat(chunks).toString('utf8');
+}
 async function readJson(req, limit = 1_000_000) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > limit) throw new HubError('Request too large', 'too_large', 413); chunks.push(c); }
@@ -18,12 +28,14 @@ export function isLocalRequest(req) {
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
 }
 
-export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
+export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null, audit = null, savePassword = () => {} }) {
   const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
   const ipOf = (req) => (env.TRUST_PROXY === '1' && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').pop().trim() : req.socket.remoteAddress ?? '?');
 
   return async function handle(req, res, url) {
     const p = url.pathname.replace(/^\/admin\/api/, '') || '/';
+    const ip = ipOf(req); // taken now: an aborted upload destroys the socket before the response finishes
+    if (audit && (req.method !== 'GET' || p === '/login' || p === '/backup')) res.on('finish', () => { if (res.statusCode !== 401 && res.statusCode !== 403 || p === '/login') audit.record({ ip, method: req.method, path: p.slice(0, 120), status: res.statusCode }); }); // actions, sign-ins and backup downloads; never request bodies. Unauthenticated noise is not kept, so it cannot push real entries out.
     const secure = req.headers['x-forwarded-proto'] === 'https' || env.COOKIE_SECURE === '1' || /^https:/i.test(env.PUBLIC_BASE_URL ?? '');
     try {
       if (p === '/status' && req.method === 'GET') return json(res, 200, { setupRequired: !auth.enabled });
@@ -55,10 +67,29 @@ export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
       if (p === '/pricing' && req.method === 'GET') return json(res, 200, hub.pricingOverview());
       if (p === '/pricing' && req.method === 'PUT') { hub.setPricing(await readJson(req)); return json(res, 200, hub.pricingOverview()); }
       if (p === '/pricing/preview' && req.method === 'POST') return json(res, 200, { item: hub.previewMarkup(await readJson(req)) });
+      let m;
       if (p === '/events') return json(res, 200, { events: hub.events() });
+      if (audit && p === '/audit' && req.method === 'GET') return json(res, 200, { entries: audit.recent(300) });
+      if (p === '/backup' && req.method === 'GET') {
+        const { buffer, files, skipped } = makeBackup({ ...hub.paths() });
+        hub.log({ kind: 'admin', ok: !skipped.length, detail: `settings backup downloaded (${files} files${skipped.length ? `; ${skipped.length} could not be included: ${skipped.slice(0, 5).join(', ')}` : ''})` });
+        res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="diacrown-settings-${new Date().toISOString().slice(0, 10)}.tar.gz"`, 'Cache-Control': 'no-store' });
+        return res.end(buffer);
+      }
+      if (feed && p === '/feed' && req.method === 'GET') return json(res, 200, feed.overview());
+      if (feed && p === '/feed/preview' && req.method === 'GET') { try { return json(res, 200, feed.query(['*'], url.searchParams)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } }
+      if (feed && p === '/feed/settings' && req.method === 'PUT') { try { feed.setSettings(await readJson(req)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } return json(res, 200, feed.overview()); }
+      if (feed && (m = p.match(/^\/feed\/alias\/([\w-]+)$/)) && req.method === 'PUT') { const b = await readJson(req); try { b && b.shuffle ? feed.reshuffleAlias(m[1]) : feed.setAlias(m[1], b?.alias); } catch (e) { throw new HubError(e.message, e.code ?? 'invalid', e.status ?? 400); } return json(res, 200, feed.overview()); }
+      if (monitor && p === '/monitor' && req.method === 'GET') return json(res, 200, monitor.status());
+      if (monitor && p === '/monitor/settings' && req.method === 'PUT') { try { monitor.setSettings(await readJson(req)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } return json(res, 200, monitor.status()); }
+      if (monitor && p === '/monitor/test' && req.method === 'POST') { const r = await monitor.notify({ level: 'test', title: 'Test alert', message: 'If you can read this, alerts are working.' }); return json(res, 200, { ...r, status: monitor.status() }); }
+      if (monitor && (m = p.match(/^\/monitor\/channel\/([A-Z_]+)$/)) && req.method === 'PUT') { // alert channels are secrets: write-only
+        const b = await readJson(req);
+        try { monitor.setChannel(m[1], b && typeof b === 'object' ? b.value : ''); } catch (e) { throw new HubError(e.message, 'invalid', 400); }
+        return json(res, 200, monitor.status());
+      }
       if (p === '/keys' && req.method === 'GET') return json(res, 200, { keys: keys.list(), legacyEnvKey: Boolean(env.DIACROWN_API_KEY) });
       if (p === '/keys' && req.method === 'POST') { const b = await readJson(req); try { return json(res, 201, keys.create(b)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } }
-      let m;
       if ((m = p.match(/^\/keys\/([\w-]+)\/reveal$/)) && req.method === 'POST') {
         const body = await readJson(req);
         const ok = auth.confirm(ipOf(req), body && typeof body === 'object' ? body.password : undefined);
@@ -99,6 +130,9 @@ export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
           const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
           return json(res, 200, { ...meta, matches: rows.length, limit, offset, items: rows.slice(offset, offset + limit) });
         }
+        if (sub === 'history' && get) return json(res, 200, { versions: hub.historyList(id) });
+        if (sub === 'history' && req.method === 'POST') return json(res, 200, hub.historyRestore(id, (await readJson(req))?.at));
+        if (sub === 'upload' && req.method === 'POST') return json(res, 200, hub.uploadStock(id, await readText(req)));
         if (sub === 'export.csv' && get) {
           const csv = hub.exportCsv(id); // may throw (no data yet): must happen BEFORE headers are sent
           res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${id}-stock.csv"`, 'Cache-Control': 'no-store' });

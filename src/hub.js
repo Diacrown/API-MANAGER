@@ -6,6 +6,8 @@ import { callSoap, inspectWsdl, buildEnvelope } from './soap.js';
 import { parsePayload } from './parse.js';
 import { suggestMapping, normName, PRICE_WORDS } from './mapping.js';
 import { writeEnvVar } from './envfile.js';
+import { createChangeStore, diffItems } from './changes.js';
+import { parseCsv, CsvError } from './csv.js';
 import { fetchRest, buildRequest, buildLoginRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,11 +15,11 @@ export const ID_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const ENV_RE = /^[A-Z][A-Z0-9_]{1,60}$/;
 const NAME_RE = /^[A-Za-z_][\w.-]*$/;
 // Names a vendor config may never point at: the hub's own settings, system variables and common cloud/tool credentials.
-const RESERVED_ENV = new Set(['ADMIN_PASSWORD', 'DIACROWN_API_KEY', 'COOKIE_SECURE', 'ALLOWED_ORIGINS', 'HOST', 'PORT', 'PUBLIC_BASE_URL', 'TRUST_PROXY', 'DATA_DIR', 'SUPPLIERS_DIR', 'ENV_FILE', 'KEY_VAULT_SECRET', 'PATH', 'HOME', 'USER', 'USERNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'TERM', 'HOSTNAME', 'CI', 'DEBUG', 'NODE']);
+const RESERVED_ENV = new Set(['ALERT_WEBHOOK_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'ADMIN_PASSWORD', 'DIACROWN_API_KEY', 'COOKIE_SECURE', 'ALLOWED_ORIGINS', 'HOST', 'PORT', 'PUBLIC_BASE_URL', 'TRUST_PROXY', 'DATA_DIR', 'SUPPLIERS_DIR', 'ENV_FILE', 'KEY_VAULT_SECRET', 'PATH', 'HOME', 'USER', 'USERNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'TERM', 'HOSTNAME', 'CI', 'DEBUG', 'NODE']);
 const RESERVED_PREFIX = /^(NODE_|NPM_|AWS_|AZURE_|GOOGLE_|GCP_|GCLOUD_|GITHUB_|GH_|ANTHROPIC_|OPENAI_|SSH_|LD_|KUBE|DOCKER_|CLAUDE|HTTP_?PROXY|HTTPS_?PROXY|NO_PROXY|SSL_|SYSTEMROOT|WINDIR|PROGRAM|APPDATA|LOCALAPPDATA|USERPROFILE|COMPUTERNAME)/;
 export const isReservedEnv = (n) => typeof n !== 'string' || RESERVED_ENV.has(n) || RESERVED_PREFIX.test(n); // anything that is not plain text is refused (an array would slip past the checks and coerce to a name later)
 const STATUSES = ['unverified', 'live', 'paused', 'retired'];
-const PROTOCOLS = ['soap-1.1', 'rest'];
+const PROTOCOLS = ['soap-1.1', 'rest', 'upload']; // upload = no API: stock arrives as a CSV file uploaded in the console
 const AUTH_TYPES = ['none', 'bearer', 'basic', 'header', 'query', 'login'];
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PAGING = ['none', 'page', 'offset', 'next'];
@@ -66,6 +68,7 @@ export function createHub({
   const memo = new Map();
   const mappedMemo = new Map();
   const inflight = new Map();
+  const changes = createChangeStore({ dir: path.join(path.dirname(snapshotDir), 'changes'), now });
   let pricingMemo = null;
   const events = [];
   const log = (e) => { events.unshift({ ts: new Date(now()).toISOString(), ...e }); events.length = Math.min(events.length, 300); };
@@ -81,9 +84,9 @@ export function createHub({
       try {
         const s = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (s.id !== d.name) throw new Error(`"id" is "${s.id}" but the folder is "${d.name}" - they must match`);
-        for (const k of ['name', 'protocol', 'endpoint']) if (!s[k]) throw new Error(`missing "${k}"`);
+        for (const k of s.protocol === 'upload' ? ['name', 'protocol'] : ['name', 'protocol', 'endpoint']) if (!s[k]) throw new Error(`missing "${k}"`);
         if (s.protocol === 'rest') s.rest ??= {};
-        else { s.params ??= []; s.soap ??= {}; }
+        else if (s.protocol !== 'upload') { s.params ??= []; s.soap ??= {}; }
         out.set(s.id, s);
       } catch (e) { broken.push({ id: d.name, error: `suppliers/${d.name}/supplier.json: ${e.message}` }); } // skip it, keep every healthy vendor working
     }
@@ -96,10 +99,39 @@ export function createHub({
     return s;
   };
   const dirOf = (id) => path.join(suppliersDir, id);
+  // Every change to a vendor's settings keeps the previous version (last 30), so a wrong edit can be undone from the console.
+  const historyDir = (id) => path.join(path.dirname(snapshotDir), 'history', id);
+  const HIST_RE = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.json$/;
   const saveConfig = (s) => {
-    fs.writeFileSync(path.join(dirOf(s.id), 'supplier.json'), JSON.stringify(s, null, 2) + '\n');
+    const file = path.join(dirOf(s.id), 'supplier.json'), next = JSON.stringify(s, null, 2) + '\n';
+    try {
+      const prev = fs.readFileSync(file, 'utf8');
+      if (prev !== next) {
+        const dir = historyDir(s.id);
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(dir, `${new Date(now()).toISOString().replace(/[:.]/g, '-')}.json`), prev, { mode: 0o600 });
+        const all = fs.readdirSync(dir).filter((f) => HIST_RE.test(f)).sort();
+        for (const old of all.slice(0, Math.max(0, all.length - 30))) fs.rmSync(path.join(dir, old), { force: true });
+      }
+    } catch { /* first save, or history not writable: the save itself must still happen */ }
+    fs.writeFileSync(file, next);
     mappedMemo.delete(s.id);
   };
+  function historyList(id) {
+    get(id);
+    try { return fs.readdirSync(historyDir(id)).filter((f) => HIST_RE.test(f)).sort().reverse().map((f) => ({ at: f.replace(/\.json$/, ''), when: f.slice(0, 10) + ' ' + f.slice(11, 19).replace(/-/g, ':') + ' UTC' })); } catch { return []; }
+  }
+  function historyRestore(id, at) {
+    const cur = get(id);
+    if (typeof at !== 'string' || !HIST_RE.test(`${at}.json`)) bad('Choose a version from the list');
+    let old;
+    try { old = JSON.parse(fs.readFileSync(path.join(historyDir(id), `${at}.json`), 'utf8')); } catch { throw new HubError('That version is no longer available', 'not_found', 404); }
+    if (old?.id !== id || old?.protocol !== cur.protocol) bad('That version belongs to a different vendor setup and cannot be restored');
+    old.status = cur.status; // a restore changes settings, never whether the vendor is live (an old version could re-enable a vendor you paused on purpose)
+    saveConfig(old); // the version being replaced is kept too, so a restore can itself be undone
+    log({ kind: 'admin', vendor: id, detail: `settings restored to the version of ${at} (status unchanged)` });
+    return summary(get(id));
+  }
 
   /** Every secret-bearing field of a vendor (same { env, envAlt } shape for SOAP params and REST auth/query/header/body fields). */
   const refsOf = (s) => (s.protocol === 'rest' ? restRefs(s.rest) : (s.params ?? []).filter((p) => p.env));
@@ -126,8 +158,8 @@ export function createHub({
     const snap = readSnapshot(s.id);
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
-      https: /^https:/i.test(s.endpoint) && (s.rest?.auth?.type !== 'login' || /^https:/i.test(String(s.rest.auth.url))), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
-      credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s), setup: s.setup ?? [],
+      https: s.protocol === 'upload' || /^https:/i.test(s.endpoint) && (s.rest?.auth?.type !== 'login' || /^https:/i.test(String(s.rest.auth.url))), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
+      schedule: s.schedule ?? null, rateLimitSeconds: s.rateLimit?.minIntervalSeconds ?? null, credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s), setup: s.setup ?? [],
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };
   };
@@ -276,6 +308,11 @@ export function createHub({
       if (m === null || m === undefined || m === '' || Number(m) === 0) delete o.rateLimit;
       else { const n = Number(m); if (!Number.isInteger(n) || n < 1 || n > 86400) bad('Minimum seconds between requests must be 1-86400 (leave empty for no limit)'); o.rateLimit = { minIntervalSeconds: n }; }
     }
+    if (cfg.schedule !== undefined) { // background refresh: keep this vendor's stock fresh without anyone asking for it
+      const m = cfg.schedule?.everyMinutes;
+      if (m === null || m === undefined || m === '' || Number(m) === 0) delete o.schedule;
+      else { const n = Number(m); if (!Number.isInteger(n) || n < 5 || n > 1440) bad('Automatic refresh must be every 5 to 1440 minutes (leave empty to switch it off)'); o.schedule = { everyMinutes: n }; }
+    }
     if (o.protocol === 'rest') {
       const ph = [...String(o.endpoint ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
       const have = (o.rest?.pathParams ?? []).map((x) => x.name);
@@ -309,12 +346,15 @@ export function createHub({
 
   function create(cfg) {
     if (!ID_RE.test(cfg?.id ?? '')) bad('Vendor id must be 2-41 characters: lower-case letters, digits, hyphens');
+    if (['constructor', 'prototype', 'hasownproperty', 'tostring', 'valueof', 'isprototypeof'].includes(cfg.id)) bad('That vendor id is reserved - choose another');
     if (fs.existsSync(dirOf(cfg.id))) throw new HubError(`Vendor "${cfg.id}" already exists`, 'exists', 409);
     const protocol = cfg.protocol ?? 'soap-1.1';
     if (!PROTOCOLS.includes(protocol)) bad(`Protocol must be one of ${PROTOCOLS.join(', ')}`);
     const PFX = (/^\d/.test(cfg.id) ? 'V_' : '') + cfg.id.toUpperCase().replace(/-/g, '_');
     const base = { id: cfg.id, name: cfg.id, status: 'unverified', protocol, endpoint: '', response: { recordPath: null }, fieldMap: {}, cache: { ttlSeconds: 900 }, timeoutSeconds: 120, notes: [] };
-    if (protocol === 'soap-1.1') {
+    if (protocol === 'upload') {
+      base.setup = [{ text: 'On the Overview tab, choose this vendor\'s stock file (CSV) and click Upload. Excel files: use File > Save As > CSV first.' }, { text: 'Open the Field mapping tab, check the fields and choose the price column. Save the mapping.' }, { text: 'Set the status to Live on the Overview tab once the stock looks right.' }, { text: 'Set a markup on the Pricing page when the mapping is final.' }, { text: 'Each time the vendor sends a new file, upload it again: the stock is replaced and the changes (new / sold / repriced) are recorded.' }];
+    } else if (protocol === 'soap-1.1') {
       Object.assign(base, { wsdl: '', soap: { namespace: 'http://tempuri.org/', operation: 'GetStock', soapAction: '', resultElement: '' },
         params: [{ name: 'username', env: `${PFX}_USERNAME` }, { name: 'password', env: `${PFX}_PASSWORD` }] });
     } else {
@@ -332,14 +372,16 @@ export function createHub({
       if (ph.length && !cfg.rest?.pathParams) cfg = { ...cfg, rest: { ...(cfg.rest ?? {}), pathParams: ph.map((n) => ({ name: n, env: `${PFX}_${n.toUpperCase()}` })) } };
     }
     const s = validate(cfg, base);
-    if (!s.endpoint) bad('"endpoint" is required');
+    if (!s.endpoint && protocol !== 'upload') bad('"endpoint" is required');
     if (protocol === 'soap-1.1') {
       if (!s.soap.soapAction) s.soap.soapAction = `${s.soap.namespace.replace(/\/?$/, '/')}${s.soap.operation}`;
       if (!s.soap.resultElement) s.soap.resultElement = `${s.soap.operation}Result`;
     }
     fs.mkdirSync(path.join(dirOf(s.id), 'source'), { recursive: true });
     saveConfig(s);
-    const how = protocol === 'rest'
+    const how = protocol === 'upload'
+      ? `## How stock arrives\n\nNo API: the vendor sends a stock file (CSV). It is uploaded in the admin console (Overview tab) and replaces the previous list.\n\n## Response format\n\n`
+      : protocol === 'rest'
       ? `## Request
 
 - Method: \`${s.rest.method}\`
@@ -372,7 +414,9 @@ export function createHub({
     get(id);
     const dest = path.join(suppliersDir, '_archive');
     fs.mkdirSync(dest, { recursive: true });
-    fs.renameSync(dirOf(id), path.join(dest, `${id}-${now()}`));
+    const archived = path.join(dest, `${id}-${now()}`);
+    fs.renameSync(dirOf(id), archived);
+    try { fs.renameSync(historyDir(id), path.join(archived, 'settings-history')); } catch { /* none */ } // a new vendor with the same id must not inherit it
     memo.delete(id); mappedMemo.delete(id);
     try { fs.rmSync(snapFile(id)); } catch {}
     log({ kind: 'admin', vendor: id, detail: 'vendor archived' });
@@ -449,6 +493,7 @@ export function createHub({
       const p = parsePayload(result, { recordPath: s.response?.recordPath });
       return { format: p.format, rows: p.rows, raw: result, pages: 1, truncated: false };
     }
+    if (s.protocol === 'upload') throw new HubError(`${s.name} has no API - upload its stock file on the Overview tab`, 'upload_only', 400);
     throw unsupported(s);
   }
 
@@ -526,14 +571,39 @@ export function createHub({
   // ---------- pricing: the markup added on top of what the vendor charges ----------
   // The stored snapshot always keeps the vendor's own prices. The markup is applied when stock is read, so changing it takes effect at once, with no refetch.
   const DEFAULT_MARKUP = { type: 'none', value: 0 };
+  const ROUND_STEPS = [0, 1, 5, 10, 50, 100];
+  const money = (v, max, label, unit) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : NaN;
+    if (!Number.isFinite(n) || n < 0 || n > max) bad(`${label}: the value must be a number from 0 to ${max}${unit}`);
+    return Math.round(n * 100) / 100;
+  };
+  /** One markup rule: none | percent | perCarat | tiered (a different percent or $/ct by carat size or price band), plus an optional minimum-margin floor and price rounding. */
   function cleanMarkup(m, label = 'Markup') {
     const type = m?.type ?? 'none';
-    if (!['none', 'percent', 'perCarat'].includes(type)) bad(`${label}: type must be none, percent or perCarat`);
-    if (type === 'none') return { ...DEFAULT_MARKUP };
-    const v = typeof m.value === 'number' ? m.value : typeof m.value === 'string' && /^\d+(\.\d+)?$/.test(m.value.trim()) ? Number(m.value) : NaN;
-    const max = type === 'percent' ? 1000 : 100000;
-    if (!Number.isFinite(v) || v < 0 || v > max) bad(`${label}: the value must be a number from 0 to ${max}${type === 'percent' ? ' (percent)' : ' (dollars per carat)'}`);
-    return { type, value: Math.round(v * 100) / 100 };
+    if (!['none', 'percent', 'perCarat', 'tiered'].includes(type)) bad(`${label}: type must be none, percent, perCarat or tiered`);
+    const out = type === 'none' ? { ...DEFAULT_MARKUP } : { type };
+    if (type === 'percent' || type === 'perCarat') out.value = money(m.value, type === 'percent' ? 1000 : 100000, label, type === 'percent' ? ' (percent)' : ' (dollars per carat)');
+    if (type === 'tiered') {
+      out.by = m.by ?? 'carat';
+      if (!['carat', 'price'].includes(out.by)) bad(`${label}: tiers go by "carat" or "price"`);
+      if (!Array.isArray(m.tiers) || m.tiers.length < 1 || m.tiers.length > 12) bad(`${label}: add 1 to 12 tiers`);
+      let prev = 0;
+      out.tiers = m.tiers.map((t, i) => {
+        const last = i === m.tiers.length - 1;
+        let upTo = null;
+        if (!last) {
+          upTo = typeof t?.upTo === 'number' ? t.upTo : typeof t?.upTo === 'string' && /^\d+(\.\d+)?$/.test(t.upTo.trim()) ? Number(t.upTo) : NaN;
+          if (!Number.isFinite(upTo) || upTo <= prev || upTo > 1e9) bad(`${label}: tier ${i + 1} "up to" must be a number larger than the previous tier${i ? ` (${prev})` : ''}`);
+          prev = upTo;
+        } else if (t?.upTo !== null && t?.upTo !== undefined && t?.upTo !== '') bad(`${label}: the last tier covers everything above, so leave its "up to" empty`);
+        const tt = t?.type ?? 'percent';
+        if (!['percent', 'perCarat'].includes(tt)) bad(`${label}: tier ${i + 1} must be percent or perCarat`);
+        return { upTo, type: tt, value: money(t?.value, tt === 'percent' ? 1000 : 100000, `${label} tier ${i + 1}`, tt === 'percent' ? ' (percent)' : ' (dollars per carat)') };
+      });
+    }
+    if (m?.floor !== undefined && m.floor !== null && m.floor !== '' && Number(m.floor) !== 0) out.floor = money(m.floor, 1000, `${label} minimum margin`, ' (percent)');
+    if (m?.round !== undefined && m.round !== null && m.round !== '' && Number(m.round) !== 0) { const r = Number(m.round); if (!ROUND_STEPS.includes(r)) bad(`${label}: round up to 1, 5, 10, 50 or 100 dollars (or leave empty)`); out.round = r; }
+    return out;
   }
   function cleanPricing(p, base) {
     const keep = base?.hide; // an edit that does not mention the hidden columns keeps them
@@ -565,7 +635,7 @@ export function createHub({
     fs.renameSync(tmp, pricingFile);
     pricingMemo = { global };
     mappedMemo.clear();
-    log({ kind: 'admin', detail: `global markup set to ${global.type === 'none' ? 'none' : global.type === 'percent' ? `${global.value}%` : `$${global.value} per carat`}` });
+    log({ kind: 'admin', detail: `global markup set to ${markupLabel(global)}${global.floor ? `, minimum margin ${global.floor}%` : ''}${global.round ? `, rounded up to $${global.round}` : ''}` });
     return pricingMemo;
   }
   /** A vendor's own markup if it has one, else the global one. */
@@ -577,7 +647,8 @@ export function createHub({
     const p = readPricing();
     return p.problem ? { ...INVALID, source: 'global' } : { ...p.global, source: 'global' };
   }
-  const isActive = (m) => m.type === 'percent' || m.type === 'perCarat' ? m.value > 0 : false;
+  const isActive = (m) => (m.type === 'percent' || m.type === 'perCarat' ? m.value > 0 : m.type === 'tiered' ? m.tiers.some((x) => x.value > 0) : false) || (m.type !== 'invalid' && (m.floor > 0 || m.round > 0));
+  const markupLabel = (m) => (m.type === 'none' ? 'none' : m.type === 'tiered' ? `tiered by ${m.by}` : m.type === 'percent' ? `${m.value}%` : `$${m.value}/ct`);
 
   function num(v) {
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -596,6 +667,15 @@ export function createHub({
     return 'bad'; // objects, arrays, booleans
   };
   const r2 = (x) => Math.round(Number((x * 100).toPrecision(12))) / 100; // the toPrecision step removes floating-point noise before rounding
+  /** The rule that applies to this stone: the plain markup, or the tier matching its carat size / cost price. A stone whose size cannot be read gets the last (largest) tier. */
+  function ruleFor(m, o) {
+    if (m.type !== 'tiered') return m;
+    const ppc = num(o.pricePerCarat), tot = num(o.totalPrice), car = num(o.carat);
+    const x = m.by === 'carat' ? car : tot > 0 ? tot : ppc > 0 && car > 0 ? ppc * car : null;
+    if (x === null || !(x > 0)) return m.tiers[m.tiers.length - 1];
+    return m.tiers.find((t) => t.upTo === null || x <= t.upTo) ?? m.tiers[m.tiers.length - 1];
+  }
+  const roundUp = (x, step) => (step > 0 ? r2(Math.ceil(r2(x) / step) * step) : x);
   /** One stone with the markup added to pricePerCarat and totalPrice. Prices that are missing or zero (the vendor's "no price") are left alone. */
   function markupItem(it, m) {
     const o = { ...it };
@@ -603,18 +683,30 @@ export function createHub({
     for (const k of ['pricePerCarat', 'totalPrice']) if (k in o && priceKind(o[k]) === 'bad') delete o[k]; // never publish a price we could not mark up
     const ppc = num(o.pricePerCarat), tot = num(o.totalPrice);
     const hasP = ppc > 0, hasT = tot > 0;
+    const rule = ruleFor(m, o);
+    const k = rule.type === 'percent' ? 1 + rule.value / 100 : 1;
+    const floorK = 1 + (m.floor ?? 0) / 100;
+    const step = m.round ?? 0;
     let nppc = ppc;
-    if (m.type === 'percent') {
-      const k = 1 + m.value / 100;
-      if (hasP) { nppc = r2(ppc * k); o.pricePerCarat = nppc; }
-      if (hasT) o.totalPrice = r2(tot * k);
-    } else {
-      if (hasP) { nppc = r2(ppc + m.value); o.pricePerCarat = nppc; }
+    if (rule.type === 'percent' || rule.type === 'perCarat') {
+      if (hasP) nppc = rule.type === 'percent' ? r2(ppc * k) : r2(ppc + rule.value);
       if (hasT) {
-        const carat = num(o.carat) > 0 ? num(o.carat) : hasP ? tot / ppc : null;
-        if (carat) o.totalPrice = r2(tot + m.value * carat);
-        else delete o.totalPrice; // cannot be worked out, and the vendor's own total must not be published
+        if (rule.type === 'percent') o.totalPrice = r2(tot * k);
+        else {
+          const carat = num(o.carat) > 0 ? num(o.carat) : hasP ? tot / ppc : null;
+          if (carat) o.totalPrice = r2(tot + rule.value * carat);
+          else delete o.totalPrice; // cannot be worked out, and the vendor's own total must not be published
+        }
       }
+    }
+    if (hasP) { // the minimum margin is a floor on what is published, whatever the tier says
+      if (m.floor > 0) nppc = Math.max(nppc, r2(ppc * floorK));
+      nppc = roundUp(nppc, step); o.pricePerCarat = nppc;
+    }
+    if (hasT && 'totalPrice' in o) {
+      let nt = num(o.totalPrice);
+      if (m.floor > 0) nt = Math.max(nt, r2(tot * floorK));
+      o.totalPrice = roundUp(nt, step);
     }
     // A discount-to-list figure would reveal the vendor's price. Recompute it from the new price, or remove it if that is not possible.
     if ('discount' in o) {
@@ -666,7 +758,7 @@ export function createHub({
 
   function view(s, snap) {
     const mk = effectiveMarkup(s), hide = s.pricing?.hide ?? [];
-    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${mk.type}:${mk.value}|${hide.join(',')}`;
+    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${JSON.stringify(mk)}|${hide.join(',')}`;
     let m = mappedMemo.get(s.id);
     if (m?.key !== key) {
       const items = publish(coerceNumbers(applyFieldMap(snap.rows, s.fieldMap, snap.fields, isActive(mk) ? SHOWN_PRICE : null)), mk, hide, s.fieldMap);
@@ -677,19 +769,48 @@ export function createHub({
     return { supplier: s.id, fetchedAt: snap.fetchedAt, format: snap.format, count: snap.count, rawFields: snap.fields, fields: m.fields, items: m.items };
   }
 
+  /** Saves a new list of stones as the vendor's current stock and records what changed since the previous one. Throws (keeping the old data) when the new list is empty. */
+  function commit(s, r) {
+    const id = s.id;
+    const snap = { supplier: id, fetchedAt: new Date(now()).toISOString(), format: r.format, count: r.rows.length, fields: r.fields ?? fieldsOf(r.rows), pages: r.pages, truncated: r.truncated, rows: r.rows };
+    const prev = readSnapshot(id);
+    if (!r.rows.length && prev?.count > 0) throw new HubError(`${s.name} returned an empty list. The last good data (${prev.count} stones) is being kept - if it really has no stock, pause the vendor.`, 'empty_response', 502);
+    writeSnapshot(id, snap);
+    if (prev && !r.truncated && !prev.truncated && !(prev.count >= 50 && r.rows.length < prev.count * 0.2)) { // new / sold / repriced stones since the last refresh (the very first fetch is only a baseline)
+      try {
+        const mk = effectiveMarkup(s);
+        const mapped = (x) => coerceNumbers(applyFieldMap(x.rows, s.fieldMap, x.fields, isActive(mk) ? SHOWN_PRICE : null));
+        const d = diffItems(mapped(prev), mapped(snap));
+        const n = changes.record(id, d);
+        if (n.added || n.removed || n.repriced) log({ kind: 'changes', vendor: id, ok: true, detail: `${n.added} new, ${n.removed} gone, ${n.repriced} repriced` });
+      } catch { /* history is a convenience: never fail a refresh because of it */ }
+    }
+    return snap;
+  }
   async function refresh(id) {
     const s = get(id);
     const t0 = now();
     try {
       const r = await acquire(s);
-      const snap = { supplier: id, fetchedAt: new Date(now()).toISOString(), format: r.format, count: r.rows.length, fields: fieldsOf(r.rows), pages: r.pages, truncated: r.truncated, rows: r.rows };
-      writeSnapshot(id, snap);
+      const snap = commit(s, r);
       log({ kind: 'fetch', vendor: id, ok: true, detail: `${r.rows.length} items (${r.format}${r.pages > 1 ? `, ${r.pages} pages` : ''})${r.truncated ? ' - stopped at the page limit' : ''}`, ms: now() - t0 });
       return snap;
     } catch (e) {
       log({ kind: 'fetch', vendor: id, ok: false, detail: e.message, ms: now() - t0 });
       throw e;
     }
+  }
+  /** A vendor without an API: its stock file (CSV text) replaces the current list. A first upload also suggests the field mapping. */
+  function uploadStock(id, text) {
+    const s = get(id);
+    if (s.protocol !== 'upload') throw new HubError(`${s.name} is fetched from its API - uploads are only for vendors without one`, 'invalid', 400);
+    let parsed;
+    try { parsed = parseCsv(text); } catch (e) { if (e instanceof CsvError) throw new HubError(e.message, 'invalid', 400); throw e; }
+    const t0 = now();
+    const snap = commit(s, { rows: parsed.rows, format: 'csv', pages: 1, truncated: false, fields: parsed.columns });
+    if (!Object.keys(s.fieldMap ?? {}).length) { const m = suggestMapping(snap.fields); if (Object.keys(m).length) { s.fieldMap = m; saveConfig(s); } }
+    log({ kind: 'upload', vendor: id, ok: true, detail: `${snap.count} stones from a CSV file (${parsed.columns.length} columns)`, ms: now() - t0 });
+    return { ...summary(get(id)), count: snap.count, columns: parsed.columns.length };
   }
 
   /** Cached stock: fresh snapshot if within TTL, else live fetch; falls back to a stale snapshot if the supplier is down. */
@@ -699,6 +820,7 @@ export function createHub({
     const ttl = (s.cache?.ttlSeconds ?? 900) * 1000;
     const snap = readSnapshot(id);
     const out = (snapshot, extra) => { const v = { ...view(s, snapshot), ...extra }; if (forPublic) assertPublishable(s, snapshot); return v; };
+    if (s.protocol === 'upload') { if (snap) return out(snap, { cache: 'hit' }); throw new HubError(`No stock file has been uploaded for ${s.name} yet`, 'no_data', 503); }
     if (snap && !force && now() - Date.parse(snap.fetchedAt) < ttl) return out(snap, { cache: 'hit' });
     if (!inflight.has(id)) inflight.set(id, refresh(id).finally(() => inflight.delete(id)));
     try {
@@ -707,10 +829,69 @@ export function createHub({
       return out(fresh, { cache: 'miss' });
     } catch (e) {
       if (e instanceof HubError && e.code === 'pricing_not_ready') throw e;
-      if (snap) return out(snap, { cache: 'stale', warning: e.code === 'rate_limited' ? 'The vendor only allows a refresh every few minutes; serving the saved data' : 'The vendor could not be reached; serving the last good data', reason: e.message });
+      if (snap) return out(snap, { cache: 'stale', warning: e.code === 'rate_limited' ? 'The vendor only allows a refresh every few minutes; serving the saved data' : 'The vendor could not be reached; serving the last good data', reason: e.message, reasonCode: e.code });
       throw e;
     }
   }
+
+  /** The latest saved stock of a live vendor, never calling the vendor. Null when there is nothing to serve yet. */
+  function peekOf(s) {
+    if (s.status !== 'live') return null;
+    const snap = readSnapshot(s.id);
+    if (!snap) return null;
+    const v = view(s, snap);
+    assertPublishable(s, snap);
+    const age = now() - Date.parse(snap.fetchedAt);
+    return { id: s.id, name: s.name, items: v.items, fetchedAt: snap.fetchedAt, key: mappedMemo.get(s.id).key, ageMs: age, stale: s.protocol !== 'upload' && age >= (s.cache?.ttlSeconds ?? 900) * 1000 };
+  }
+  /** Refresh a vendor in the background when its saved stock has expired (a request never waits for it). */
+  function touchOf(s) {
+    if (s.status !== 'live' || s.protocol === 'upload') return;
+    const snap = readSnapshot(s.id);
+    if (snap && now() - Date.parse(snap.fetchedAt) < (s.cache?.ttlSeconds ?? 900) * 1000) return;
+    getStock(s.id).catch(() => {});
+  }
+  /** For the combined feed: every live vendor in scope, loaded from disk once. */
+  function feedSources(scope) {
+    const reg = [...load().values()].filter((s) => s.status === 'live' && (scope.includes('*') || scope.includes(s.id))).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const peeks = [], skipped = [];
+    for (const s of reg) {
+      try { touchOf(s); const p = peekOf(s); if (p) peeks.push(p); else skipped.push(s.id); } catch { skipped.push(s.id); }
+    }
+    return { peeks, skipped, ids: reg.map((s) => s.id) };
+  }
+  const peekStock = (id) => peekOf(get(id));
+  const touch = (id) => { try { touchOf(get(id)); } catch { /* unknown vendor */ } };
+  /** Recent new / gone / repriced stones of a vendor with the markup applied, for the public changes feed. */
+  function changeEventsOf(s) {
+    if (s.status !== 'live') return [];
+    const snap = readSnapshot(s.id);
+    if (!snap) return [];
+    view(s, snap); assertPublishable(s, snap);
+    const mk = effectiveMarkup(s), hide = s.pricing?.hide ?? [];
+    const pub = (it) => publish([it], mk, hide, s.fieldMap)[0];
+    const out = [];
+    for (const e of changes.events(s.id)) {
+      const o = { at: e.at, type: e.type, item: pub(e.item) };
+      if (e.was) {
+        const w = markupItem({ ...e.item, ...e.was }, mk);
+        o.was = Object.fromEntries(['pricePerCarat', 'totalPrice'].filter((k) => k in e.was && k in w).map((k) => [k, w[k]]));
+        if (['pricePerCarat', 'totalPrice'].every((k) => !(k in o.was) || o.was[k] === o.item[k])) continue; // rounding hid the vendor's change: nothing changed for the customer
+      }
+      out.push(o);
+    }
+    return out;
+  }
+  const changeEvents = (id) => changeEventsOf(get(id));
+  /** Change events of every live vendor in scope, with the registry loaded once. */
+  function changesFor(scope) {
+    const out = [];
+    for (const s of [...load().values()].filter((x) => x.status === 'live' && (scope.includes('*') || scope.includes(x.id))).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      try { out.push({ id: s.id, events: changeEventsOf(s), daily: changes.daily(s.id) }); } catch { /* a vendor whose pricing is not ready is left out */ }
+    }
+    return out;
+  }
+  const changeDaily = (id) => changes.daily(id);
 
   function exportCsv(id) {
     const snap = readSnapshot(id);
@@ -726,6 +907,7 @@ export function createHub({
   const summarise = (rows) => ({ count: rows.length, fields: fieldsOf(rows), sample: rows.slice(0, 5) });
   async function testCall(id, { operation } = {}) {
     const s = get(id);
+    if (s.protocol === 'upload') throw new HubError(`${s.name} has no API to test - upload its stock file on the Overview tab`, 'upload_only', 400);
     const t0 = now();
     if (s.protocol === 'rest') {
       const vf = mkValueFor();
@@ -768,6 +950,7 @@ export function createHub({
   // ---------- auto-setup ----------
   const PAGE_SIZES = new Set([10, 20, 25, 30, 50, 100, 200, 250, 500, 1000]);
   async function autoSetup(id) {
+    if (get(id).protocol === 'upload') throw new HubError('Auto-setup only applies to vendors with an API. Upload this vendor\'s stock file on the Overview tab.', 'not_applicable', 400);
     const steps = [];
     const step = (name, ok, detail, warn = false) => steps.push({ name, ok, detail, ...(warn ? { warn: true } : {}) });
     let s = get(id);
@@ -846,7 +1029,8 @@ export function createHub({
   return {
     list, get, summary, load, problems: getProblems, create, update, archive, readDocs, saveDocs, setCredential, inspect, fetchRaw,
     getPricing: () => readPricing(), setPricing, pricingOverview, previewMarkup,
-    getStock, refresh: (id) => getStock(id, { force: true }), exportCsv, testCall, autoSetup, events: () => events, log,
+    historyList, historyRestore, paths: () => ({ suppliersDir, dataDir: path.dirname(snapshotDir) }),
+    getStock, uploadStock, peekStock, touch, feedSources, changesFor, changeEvents, changeDaily, refresh: (id) => getStock(id, { force: true }), exportCsv, testCall, autoSetup, events: () => events, log,
     rawFields: (id) => readSnapshot(id)?.fields ?? [],
     suggest: (id) => suggestMapping((readSnapshot(id)?.fields) ?? []),
     sample: (id) => { const s = readSnapshot(id); return s ? s.rows.slice(0, 5) : []; },

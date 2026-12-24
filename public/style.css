@@ -93,3 +93,10 @@ label.f { display: block; margin-bottom: 12px; } label.f > span { display: block
 .vsetup { border-top: 1px solid #eef0f4; padding: 10px 0; } .vsetup:first-of-type { border-top: 0; } .vsetup .btn { margin: 6px 0 2px 28px; }
 .steps .ic.warn { background: #d97706; } .hidden { display: none !important; }
 .card > h2 + .fgrid, .card > h2 + .row { margin-top: 12px; }
+
+.narrow input { width: 90px; }
+.f .row > input { flex: 1; min-width: 0; }
+
+.medit { display: grid; gap: 12px; } .tiers { display: grid; gap: 8px; } .tier input { width: 120px; } .tier select { width: auto; }
+.docs { max-width: 980px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; } .docs pre { overflow-x: auto; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; }
+.checks { display: grid; gap: 10px; margin: 8px 0 12px; } .check { display: flex; gap: 10px; align-items: flex-start; } .check input { width: auto; margin-top: 3px; } .check small { color: var(--muted, #64748b); }

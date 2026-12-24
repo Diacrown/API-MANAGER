@@ -1,0 +1,26 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# The admin console and its API: a second password (HTTP basic) in front of the hub's own login.
+	@admin path /admin /admin/*
+	handle @admin {
+		import /etc/caddy/admin-auth.caddy
+		reverse_proxy hub:8787
+	}
+
+	# Everything else: the public stock API (/api/*, needs an API key) and /health.
+	handle {
+		reverse_proxy hub:8787
+	}
+}

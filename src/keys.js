@@ -49,11 +49,12 @@ export function createKeys({ file, now = () => Date.now(), vaultSecret = '' }) {
   return {
     count: () => data.keys.length,
     list: () => data.keys.map(pub),
-    create({ label, vendors = ['*'] }) {
+    create({ label, vendors = ['*'], feedOnly = false }) {
       if (!label || typeof label !== 'string' || label.length > 80) throw new Error('A label (max 80 characters) is required');
       if (!Array.isArray(vendors) || !vendors.length || !vendors.every((v) => v === '*' || (typeof v === 'string' && /^[a-z0-9][a-z0-9-]{1,40}$/.test(v)))) throw new Error('"vendors" must be a list of vendor ids, or ["*"] for all vendors');
+      if (typeof feedOnly !== 'boolean') throw new Error('"feedOnly" must be true or false');
       const key = `dk_${crypto.randomBytes(24).toString('hex')}`, id = crypto.randomUUID();
-      const rec = { id, label: label.trim(), vendors: [...new Set(vendors)], prefix: key.slice(0, 7), hash: sha(key), enc: seal(key, id), createdAt: new Date(now()).toISOString(), lastUsedAt: null };
+      const rec = { id, label: label.trim(), vendors: [...new Set(vendors)], ...(feedOnly ? { feedOnly: true } : {}), prefix: key.slice(0, 7), hash: sha(key), enc: seal(key, id), createdAt: new Date(now()).toISOString(), lastUsedAt: null };
       data.keys.push(rec); save();
       return { ...pub(rec), key };
     },

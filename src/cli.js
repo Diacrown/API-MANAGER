@@ -73,6 +73,7 @@ try {
     });
     srv.listen(port, host, () => {
       console.log(`Diacrown Stock Hub is running\n  Admin console : ${url}\n  Vendor API    : http://${local ? 'localhost' : host}:${port}/api/stock/<vendor-id>   (needs an API key created in the console)\n\nKeep this window open - closing it stops the hub.`);
+      srv.monitor?.start();
       if (!process.env.ADMIN_PASSWORD) console.log('\nFirst run: the browser will ask you to choose an admin password.');
       if (!local) console.log('NOTE: listening on a public interface - put HTTPS (a reverse proxy) in front of this.');
       openBrowser();

@@ -9,6 +9,10 @@ import { createAuth } from './auth.js';
 import { createKeys } from './keys.js';
 import { createAdmin } from './admin.js';
 import { writeEnvVar } from './envfile.js';
+import { createMonitor } from './monitor.js';
+import { createFeed, QueryError } from './feed.js';
+import { openApi, docsPage } from './openapi.js';
+import { createAudit } from './audit.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -22,9 +26,22 @@ export function createServer({
   hub = createHub(), env = process.env,
   keys = createKeys({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'api-keys.json'), vaultSecret: process.env.KEY_VAULT_SECRET ?? '' }),
   envFile = env.ENV_FILE || path.join(ROOT, '.env'),
+  monitor = createMonitor({ hub, env, envFile, file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'monitor.json') }),
+  audit = createAudit({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'audit.log') }),
+  feed = createFeed({ hub, file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'feed.json') }),
 } = {}) {
   const auth = createAuth({ password: env.ADMIN_PASSWORD });
-  const admin = createAdmin({ hub, auth, keys, env, savePassword: (pw) => { if (envFile) writeEnvVar(envFile, 'ADMIN_PASSWORD', pw); env.ADMIN_PASSWORD = pw; } });
+  const admin = createAdmin({ hub, auth, keys, env, monitor, feed, audit, savePassword: (pw) => { if (envFile) writeEnvVar(envFile, 'ADMIN_PASSWORD', pw); env.ADMIN_PASSWORD = pw; } });
+  // Per-key request limit (a runaway script or a leaked key cannot hammer the hub): API_RATE_LIMIT_PER_MINUTE, default 300, 0 = off.
+  const rawLimit = String(env.API_RATE_LIMIT_PER_MINUTE ?? '').trim();
+  const limitPerMin = rawLimit === '' ? 300 : /^\d{1,6}$/.test(rawLimit) ? Number(rawLimit) : (console.warn(`API_RATE_LIMIT_PER_MINUTE="${rawLimit}" is not a whole number - using 300`), 300);
+  const windows = new Map();
+  const overLimit = (id) => {
+    if (!limitPerMin) return 0;
+    const t = Date.now(), w = windows.get(id);
+    if (!w || t - w.start >= 60_000) { if (windows.size > 5000) windows.clear(); windows.set(id, { start: t, n: 1 }); return 0; }
+    return ++w.n > limitPerMin ? Math.max(1, Math.ceil((w.start + 60_000 - t) / 1000)) : 0;
+  };
   const origins = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
   const send = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY, ...headers }); res.end(JSON.stringify(body)); };
@@ -47,6 +64,11 @@ export function createServer({
     if (/^\/admin\/(app\.js|style\.css)$/.test(url.pathname)) return serveStatic(res, url.pathname.slice(7));
 
     // ---- public vendor API ----
+    if (req.method === 'GET' && (url.pathname === '/api/openapi.json' || url.pathname === '/api/docs')) { // public: describes the API, contains nothing about vendors
+      const spec = openApi({ baseUrl: env.PUBLIC_BASE_URL ?? '' });
+      if (url.pathname === '/api/openapi.json') return send(res, 200, spec);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...SECURITY }); return res.end(docsPage(spec));
+    }
     const cors = {};
     if (origins.includes(req.headers.origin)) { cors['Access-Control-Allow-Origin'] = req.headers.origin; cors.Vary = 'Origin'; cors['Access-Control-Allow-Headers'] = 'x-api-key, authorization'; }
     if (req.method === 'OPTIONS') return send(res, 204, {}, cors);
@@ -63,10 +85,18 @@ export function createServer({
             const none = !keys.count() && !env.DIACROWN_API_KEY;
             return send(res, 401, { error: 'unauthorized', message: none ? 'No API keys exist yet - create one in the admin console' : 'A valid x-api-key header is required' }, cors);
           }
+          if (rec.feedOnly && url.pathname !== '/api/stock' && url.pathname !== '/api/changes') return send(res, 403, { error: 'forbidden', message: 'This API key can only use the combined feed (/api/stock and /api/changes)' }, cors); // such keys never see vendor names or per-vendor lists
           if (vendor && !keys.allows(rec, vendor)) return send(res, 403, { error: 'forbidden', message: 'This API key is not allowed to access that vendor' }, cors);
           scope = rec.vendors;
+          const wait = overLimit(rec.id ?? rec.hash ?? 'key');
+          if (wait) return send(res, 429, { error: 'rate_limited', message: `Too many requests - wait ${wait} seconds` }, { ...cors, 'Retry-After': String(wait) });
+        } else {
+          const wait = overLimit('legacy');
+          if (wait) return send(res, 429, { error: 'rate_limited', message: `Too many requests - wait ${wait} seconds` }, { ...cors, 'Retry-After': String(wait) });
         }
       }
+      if (url.pathname === '/api/stock') return send(res, 200, feed.query(scope, url.searchParams), cors);
+      if (url.pathname === '/api/changes') return send(res, 200, feed.changes(scope, url.searchParams), cors);
       const publicInfo = ({ id, name, status, lastFetch }) => ({ id, name, status, lastFetch, stock: `/api/stock/${id}` });
       if (url.pathname === '/api/suppliers') return send(res, 200, { suppliers: hub.list().filter((v) => scope.includes('*') || scope.includes(v.id)).map(publicInfo) }, cors);
       if (vendor && url.pathname.startsWith('/api/suppliers/')) return send(res, 200, publicInfo(hub.summary(hub.get(vendor))), cors);
@@ -79,20 +109,24 @@ export function createServer({
       }
       return send(res, 404, { error: 'not_found' }, cors);
     } catch (e) {
+      if (e instanceof QueryError) return send(res, 400, { error: 'bad_request', message: e.message }, cors);
       // Never reveal upstream URLs, credential names or vendor error bodies to API-key holders: details live in the admin activity log.
       if (e instanceof HubError && ['unknown_supplier', 'vendor_disabled', 'invalid'].includes(e.code)) return send(res, e.status, { error: e.code, message: e.message }, cors);
-      if (e instanceof HubError && ['missing_credentials', 'pricing_not_ready'].includes(e.code)) return send(res, 503, { error: 'vendor_unavailable', message: 'This vendor is not configured yet' }, cors);
+      if (e instanceof HubError && ['missing_credentials', 'pricing_not_ready', 'no_data', 'upload_only'].includes(e.code)) return send(res, 503, { error: 'vendor_unavailable', message: 'This vendor is not configured yet' }, cors);
       return send(res, 502, { error: 'upstream_error', message: 'The vendor could not be reached or returned an error. Please try again later.' }, cors);
     }
   };
 
   // Last line of defence: whatever goes wrong inside a handler becomes a 500, never a dead process.
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       console.error('Request failed:', e);
       if (!res.headersSent) { try { send(res, 500, { error: 'internal_error', message: 'Unexpected server error' }); } catch { res.destroy(); } }
       else res.end();
     });
   });
+  server.feed = feed;
+  server.monitor = monitor; // started by `serve`, not by tests
+  return server;
 }
 

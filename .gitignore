@@ -3,3 +3,7 @@ node_modules/
 # runtime data: cached stock, API keys (hashed + encrypted copy) and their secret
 data/
 suppliers/_archive/
+
+# server deployment secrets
+deploy/.env
+deploy/admin-auth.caddy

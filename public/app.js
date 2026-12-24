@@ -144,8 +144,10 @@ async function render() {
       h('button', { class: 'nav', onclick: () => go('#/new') }, h('span', {}, '＋'), h('span', { class: 'grow' }, 'Add vendor'))),
     h('div', { class: 'foot' },
       h('button', { class: `nav${r.page === 'home' ? ' active' : ''}`, onclick: () => go('#/home') }, 'Dashboard'),
+      h('button', { class: `nav${r.page === 'feed' ? ' active' : ''}`, onclick: () => go('#/feed') }, 'Combined feed'),
       h('button', { class: `nav${r.page === 'pricing' ? ' active' : ''}`, onclick: () => go('#/pricing') }, 'Pricing & markup'),
       h('button', { class: `nav${r.page === 'keys' ? ' active' : ''}`, onclick: () => go('#/keys') }, 'API keys'),
+      h('button', { class: `nav${r.page === 'monitor' ? ' active' : ''}`, onclick: () => go('#/monitor') }, 'Auto-refresh & alerts'),
       h('button', { class: `nav${r.page === 'activity' ? ' active' : ''}`, onclick: () => go('#/activity') }, 'Activity log'),
       h('button', { class: 'nav', onclick: async () => { await api('POST', '/logout'); showLogin(); } }, 'Sign out')));
   mount(app, h('div', { class: 'shell' }, side, main));
@@ -155,6 +157,8 @@ async function render() {
     else if (r.page === 'new') newVendorPage(view);
     else if (r.page === 'keys') await keysPage(view);
     else if (r.page === 'pricing') await pricingPage(view);
+    else if (r.page === 'feed') await feedPage(view);
+    else if (r.page === 'monitor') await monitorPage(view);
     else if (r.page === 'activity') await activityPage(view);
     else await homePage(view);
   } catch (e) { mount(view, h('div', { class: 'banner bad' }, e.message)); }
@@ -217,9 +221,9 @@ async function homePage(view) {
       state.vendors.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, ['Vendor', 'Type', 'Status', 'Transport', 'Credentials', 'Markup', 'Last fetch', 'Items'].map((t) => h('th', {}, t)))),
         h('tbody', {}, state.vendors.map((v) => h('tr', {},
-          h('td', {}, h('a', { href: `#/vendor/${v.id}` }, v.name)), h('td', {}, v.protocol === 'rest' ? 'REST' : 'SOAP'), h('td', {}, badge(v.status)),
-          h('td', {}, v.https ? h('span', { class: 'badge ok' }, 'https') : h('span', { class: 'badge warn' }, 'http')),
-          h('td', {}, v.credentials.filter((c) => c.primary).every((c) => c.set) ? h('span', { class: 'badge ok' }, 'set') : h('span', { class: 'badge bad' }, 'missing')),
+          h('td', {}, h('a', { href: `#/vendor/${v.id}` }, v.name)), h('td', {}, v.protocol === 'rest' ? 'REST' : v.protocol === 'upload' ? 'File upload' : 'SOAP'), h('td', {}, badge(v.status)),
+          h('td', {}, v.protocol === 'upload' ? '—' : v.https ? h('span', { class: 'badge ok' }, 'https') : h('span', { class: 'badge warn' }, 'http')),
+          h('td', {}, v.protocol === 'upload' ? '—' : v.credentials.filter((c) => c.primary).every((c) => c.set) ? h('span', { class: 'badge ok' }, 'set') : h('span', { class: 'badge bad' }, 'missing')),
           h('td', {}, h('a', { href: '#/pricing' }, markupText(v.markup)), v.markup.type !== 'none' && h('span', { class: 'hint' }, v.markup.source === 'vendor' ? ' (own)' : ' (global)')),
           h('td', {}, ago(v.lastFetch?.at)), h('td', {}, v.lastFetch?.count?.toLocaleString() ?? '—')))))) : h('p', { class: 'hint' }, 'Add your first vendor to get started.'),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => go('#/new') }, 'Add vendor'))));
@@ -228,7 +232,7 @@ const stat = (k, v, s) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k
 
 // ---------- new vendor ----------
 function newVendorPage(view) {
-  const protocol = h('select', {}, [['soap-1.1', 'SOAP web service (.NET .asmx)'], ['rest', 'REST / HTTP (JSON, XML or CSV)']].map(([v, l]) => h('option', { value: v }, l)));
+  const protocol = h('select', {}, [['soap-1.1', 'SOAP web service (.NET .asmx)'], ['rest', 'REST / HTTP (JSON, XML or CSV)'], ['upload', 'No API — I upload the vendor\'s CSV stock file']].map(([v, l]) => h('option', { value: v }, l)));
   const f = { id: inp('', { placeholder: 'e.g. akarsh-exports' }), name: inp(''), endpoint: inp('', { placeholder: 'https://vendor.com/Service.asmx' }), wsdl: inp('', { placeholder: 'https://vendor.com/Service.asmx?WSDL' }), op: inp('GetStock'), ping: inp('HelloWorld'),
     auth: h('select', {}, [['none', 'None'], ['bearer', 'Bearer token'], ['basic', 'Username + password (Basic)'], ['header', 'API key in a header'], ['query', 'API key in the URL']].map(([v, l]) => h('option', { value: v }, l))),
     authName: inp('', { placeholder: 'e.g. X-API-Key' }), method: h('select', {}, ['GET', 'POST'].map((m) => h('option', { value: m }, m))) };
@@ -238,27 +242,28 @@ function newVendorPage(view) {
   const soapBox = h('div', { class: 'fgrid' }, field('WSDL URL', f.wsdl, 'Usually the service URL + ?WSDL'), field('Stock method name', f.op, 'e.g. GetWebStock'), field('Test method (optional)', f.ping, 'A no-login method such as HelloWorld, used to prove the service is reachable'));
   const nameField = field('Header / parameter name', f.authName, 'The name the vendor expects, e.g. X-API-Key or apikey');
   const restBox = h('div', { class: 'fgrid' }, field('Request method', f.method), field('Authentication', f.auth), nameField);
-  const sync = () => { const r = protocol.value === 'rest'; soapBox.classList.toggle('hidden', r); restBox.classList.toggle('hidden', !r); nameField.classList.toggle('hidden', !['header', 'query'].includes(f.auth.value)); f.endpoint.placeholder = r ? 'https://vendor.com/api/stock' : 'https://vendor.com/Service.asmx'; };
+  const endpointField = field('Endpoint URL', f.endpoint);
+  const sync = () => { const r = protocol.value === 'rest', u = protocol.value === 'upload'; soapBox.classList.toggle('hidden', r || u); restBox.classList.toggle('hidden', !r); endpointField.classList.toggle('hidden', u); nameField.classList.toggle('hidden', !['header', 'query'].includes(f.auth.value)); f.endpoint.placeholder = r ? 'https://vendor.com/api/stock' : 'https://vendor.com/Service.asmx'; };
   protocol.addEventListener('change', sync); f.auth.addEventListener('change', sync); sync();
   const btn = h('button', { class: 'btn primary', onclick: () => busy(btn, async () => {
-    const body = { id: f.id.value, name: f.name.value, endpoint: f.endpoint.value, protocol: protocol.value };
-    if (protocol.value === 'rest') { body.rest = { method: f.method.value, auth: { type: f.auth.value, ...(f.authName.value ? { name: f.authName.value.trim() } : {}) } }; }
+    const body = protocol.value === 'upload' ? { id: f.id.value, name: f.name.value, protocol: 'upload' } : { id: f.id.value, name: f.name.value, endpoint: f.endpoint.value, protocol: protocol.value };
+    if (protocol.value === 'upload') { /* nothing else to send */ } else if (protocol.value === 'rest') { body.rest = { method: f.method.value, auth: { type: f.auth.value, ...(f.authName.value ? { name: f.authName.value.trim() } : {}) } }; }
     else Object.assign(body, { wsdl: f.wsdl.value, soap: { operation: f.op.value, pingOperation: f.ping.value } });
     const v = await api('POST', '/vendors', body);
-    toast('Vendor created — now add credentials, then run auto-setup'); go(`#/vendor/${v.id}/credentials`);
+    if (v.protocol === 'upload') { toast('Vendor created — now upload its stock file'); go(`#/vendor/${v.id}/overview`); } else { toast('Vendor created — now add credentials, then run auto-setup'); go(`#/vendor/${v.id}/credentials`); }
   }) }, 'Create vendor');
   mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Add vendor'), h('div', { class: 'sub' }, 'Pick how the vendor delivers its stock. Credentials come next; pagination and extra parameters are on the Connection tab.'))),
-    h('div', { class: 'card' }, h('div', { class: 'fgrid' }, field('Vendor type', protocol), field('Vendor name', f.name), field('Id (folder name)', f.id, 'Lower-case letters, digits, hyphens. Cannot change later.'), field('Endpoint URL', f.endpoint)), soapBox, restBox, btn));
+    h('div', { class: 'card' }, h('div', { class: 'fgrid' }, field('Vendor type', protocol), field('Vendor name', f.name), field('Id (folder name)', f.id, 'Lower-case letters, digits, hyphens. Cannot change later.'), endpointField), soapBox, restBox, btn));
 }
 
 // ---------- vendor ----------
 async function vendorPage(view, id, tab) {
   const d = await api('GET', `/vendors/${id}`);
   const s = d.summary, c = d.config;
-  const tabs = [['overview', 'Overview'], ['connection', 'Connection'], ['credentials', 'Credentials'], ['mapping', 'Field mapping'], ['data', 'Data'], ['console', 'Console'], ['docs', 'Docs']];
+  const tabs = s.protocol === 'upload' ? [['overview', 'Overview'], ['mapping', 'Field mapping'], ['data', 'Data'], ['docs', 'Docs']] : [['overview', 'Overview'], ['connection', 'Connection'], ['credentials', 'Credentials'], ['mapping', 'Field mapping'], ['data', 'Data'], ['console', 'Console'], ['docs', 'Docs']];
   const body = h('div');
   mount(view,
-    h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, s.name, ' ', badge(s.status)), h('div', { class: 'sub mono' }, `${s.protocol === 'rest' ? 'REST' : 'SOAP'} · ${s.endpoint}`))),
+    h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, s.name, ' ', badge(s.status)), h('div', { class: 'sub mono' }, (s.protocol === 'upload' ? 'File upload (no API)' : `${s.protocol === 'rest' ? 'REST' : 'SOAP'} · ${s.endpoint}`)))),
     h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: `tab${tab === k ? ' active' : ''}`, onclick: () => go(`#/vendor/${id}/${k}`) }, l))), body);
   const fn = { overview, connection, credentials, mapping, data, console: consoleTab, docs }[tab] ?? overview;
   await fn(body, d, id);
@@ -279,6 +284,39 @@ async function overview(body, d, id) {
     if (r.ok) { const b = document.querySelector('.head h1 .badge'); if (b) { b.className = 'badge live'; b.textContent = 'live'; } if (r.summary) { s.status = r.summary.status; s.credentials = r.summary.credentials; } setup.repaint(); }
     refreshVendors();
   }) }, 'Run auto-setup');
+  const uploadCard = () => {
+    const file = h('input', { type: 'file', accept: '.csv,.txt,.tsv,text/csv,text/plain' });
+    const status = h('select', {}, ['unverified', 'live', 'paused', 'retired'].map((x) => h('option', { value: x, selected: x === s.status }, x)));
+    const note = h('p', { class: 'hint' });
+    const up = h('button', { class: 'btn primary', onclick: () => busy(up, async () => {
+      const f = file.files[0];
+      if (!f) { toast('Choose a file first', true); return; }
+      if (f.size > 15_000_000) { toast('The file is larger than 15 MB. Split it, or remove columns you do not need.', true); return; }
+      const res = await fetch(`/admin/api/vendors/${id}/upload`, { method: 'POST', headers: { 'Content-Type': 'text/csv', 'X-Requested-With': 'diacrown' }, body: await f.text() });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { showLogin(); return; }
+      if (!res.ok) throw new Error(data.message || `Upload failed (${res.status})`);
+      toast(`${data.count.toLocaleString()} stones loaded`); refreshVendors(); reload();
+    }) }, 'Upload file');
+    const saveStatus = h('button', { class: 'btn', onclick: () => busy(saveStatus, async () => { await api('PUT', `/vendors/${id}`, { status: status.value }); toast('Saved'); refreshVendors(); reload(); }) }, 'Save status');
+    return h('div', { class: 'card' }, h('h2', {}, 'Stock file'),
+      h('p', { class: 'hint' }, 'This vendor has no API. Upload the file it sends you (CSV; for Excel use File > Save As > CSV). The new file replaces the current stock, and new / sold / repriced stones are recorded. ', s.lastFetch ? `Current stock: ${s.lastFetch.count.toLocaleString()} stones, uploaded ${ago(s.lastFetch.at)}.` : 'Nothing uploaded yet.'),
+      h('div', { class: 'row' }, file, up), note,
+      h('div', { class: 'row' }, field('Status', status, 'Only live vendors appear in the combined feed.'), saveStatus));
+  };
+  const historyCard = () => {
+    const box = h('div', { class: 'hint' }, 'Loading...');
+    const restore = (v) => async () => {
+      if (!window.confirm('Restore this vendor\'s settings to the version of ' + v.when + '? The current settings are kept in the list, so you can undo this.')) return;
+      try { await api('POST', `/vendors/${id}/history`, { at: v.at }); toast('Settings restored'); refreshVendors(); reload(); } catch (e) { toast(e.message, true); }
+    };
+    api('GET', `/vendors/${id}/history`).then(({ versions }) => {
+      if (!versions.length) { mount(box, 'No earlier versions yet - each change you save is kept here.'); return; }
+      const rows = versions.slice(0, 10).map((v) => h('tr', {}, h('td', {}, v.when), h('td', {}, h('button', { class: 'btn small', onclick: restore(v) }, 'Restore'))));
+      mount(box, h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tbody', {}, rows))));
+    }).catch(() => mount(box, 'Could not load the history'));
+    return h('div', { class: 'card' }, h('h2', {}, 'Settings history'), h('p', { class: 'hint' }, 'Every change to this vendor\'s settings keeps the previous version, so a mistake can be undone. Do not type passwords or keys into "Fixed value" boxes: they would be kept in this history. Use the Credentials tab, which is never stored here.'), box);
+  };
   const baseIn = inp(state.me.baseUrl || location.origin);
   const links = h('div'); const snippets = h('div');
   const paint = () => {
@@ -297,7 +335,9 @@ async function overview(body, d, id) {
     s.credentials.some((x) => x.primary && !x.set) && h('div', { class: 'banner bad' }, 'Credentials are missing. ', h('a', { href: `#/vendor/${id}/credentials` }, 'Add them'), ' before running setup.'),
     s.lastFetch?.truncated && h('div', { class: 'banner warn' }, 'The last fetch stopped at the page limit, so the list may be incomplete. Raise “max pages” on the Connection tab.'),
     h('div', { class: 'grid g3' }, stat('Last fetch', ago(s.lastFetch?.at), s.lastFetch ? `${s.lastFetch.format} format` : 'no data yet'), stat('Items', s.lastFetch?.count?.toLocaleString() ?? '—', s.lastFetch?.pages > 1 ? `in the cache · ${s.lastFetch.pages} pages` : 'in the cache'), stat('Cache', `${Math.round(s.cacheTtlSeconds / 60)} min`, 'vendor is called at most this often')),
-    h('div', { class: 'card' }, h('h2', {}, 'Auto-setup'), h('p', { class: 'hint' }, d.config.protocol === 'rest' ? 'Tests the login (trying every saved alternate), fetches every page, detects the data format and fields, suggests a field mapping and marks the vendor live.' : 'Tests the connection, reads the vendor’s WSDL to correct the SOAP names, tries every saved login, detects the data format and fields, and marks the vendor live.'), run, steps),
+    d.config.protocol === 'upload' ? uploadCard() : h('div', { class: 'card' }, h('h2', {}, 'Auto-setup'), h('p', { class: 'hint' }, d.config.protocol === 'rest' ? 'Tests the login (trying every saved alternate), fetches every page, detects the data format and fields, suggests a field mapping and marks the vendor live.' : 'Tests the connection, reads the vendor’s WSDL to correct the SOAP names, tries every saved login, detects the data format and fields, and marks the vendor live.'), run, steps),
+
+    historyCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Live API links'), h('p', { class: 'hint' }, 'Your website and partners call these — never the vendor directly. Send an API key in the ', h('code', {}, 'x-api-key'), ' header.'),
       !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet. ', h('a', { href: '#/keys' }, 'Create one')),
       field('Public base URL of this hub', baseIn, 'Defaults to the address you are using now; set PUBLIC_BASE_URL on the server to fix it.'), links, snippets));
@@ -491,7 +531,7 @@ async function data(body, d, id) {
         , h('div', { class: 'row' }, h('button', { class: 'btn small', disabled: offset === 0, onclick: () => { offset = Math.max(0, offset - limit); load(); } }, '← Prev'), h('button', { class: 'btn small', disabled: offset + limit >= r.matches, onclick: () => { offset += limit; load(); } }, 'Next →')));
     } catch (e) { mount(table, h('div', { class: 'banner bad' }, e.message)); }
   }
-  const refresh = h('button', { class: 'btn primary', onclick: () => busy(refresh, async () => { await api('POST', `/vendors/${id}/refresh`); toast('Fetched from vendor'); offset = 0; await load(); }) }, 'Refresh from vendor');
+  const refresh = h('button', { class: `btn primary${d.config.protocol === 'upload' ? ' hidden' : ''}`, onclick: () => busy(refresh, async () => { await api('POST', `/vendors/${id}/refresh`); toast('Fetched from vendor'); offset = 0; await load(); }) }, 'Refresh from vendor');
   search.addEventListener('input', () => { clearTimeout(search._t); search._t = setTimeout(() => { q = search.value; offset = 0; load(); }, 250); });
   mount(body, h('div', { class: 'card' }, h('h2', {}, 'Data preview'), h('div', { class: 'row' }, h('div', { class: 'grow' }, search), refresh, h('a', { class: 'btn', href: `/admin/api/vendors/${id}/export.csv` }, 'Export CSV')), info, table));
   load();
@@ -550,29 +590,66 @@ async function keysPage(view) {
   const { keys, legacyEnvKey } = await api('GET', '/keys');
   const label = inp('', { placeholder: 'e.g. Diacrown website' });
   const checks = state.vendors.map((v) => h('label', { class: 'row' }, h('input', { type: 'checkbox', value: v.id, }), v.name));
+  const feedOnly = h('input', { type: 'checkbox' });
   const create = h('button', { class: 'btn primary', onclick: () => busy(create, async () => {
     const picked = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
-    const k = await api('POST', '/keys', { label: label.value, vendors: picked.length ? picked : ['*'] });
+    const k = await api('POST', '/keys', { label: label.value, vendors: picked.length ? picked : ['*'], feedOnly: feedOnly.checked });
     modal('Copy your new API key', h('div', {}, h('p', {}, k.revealable ? 'Store it in your website’s server-side secrets. You can show it again later from this page (it asks for your admin password).' : 'Copy it now and save it (for example in 1Password): this key cannot be shown again.'), h('pre', {}, k.key)), (close) => [
       h('button', { class: 'btn', onclick: () => copy(k.key) }, 'Copy'), h('button', { class: 'btn primary', onclick: () => { close(); reload(); } }, 'Done')], { dismissible: false });
   }) }, 'Create key');
   mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'API keys'), h('div', { class: 'sub' }, 'Keys let your website and partners read the vendor feeds. Send as the x-api-key header.'))),
     legacyEnvKey && h('div', { class: 'banner info' }, 'A legacy key is also set via the DIACROWN_API_KEY environment variable.'),
-    h('div', { class: 'card' }, h('h2', {}, 'New key'), h('div', { class: 'fgrid' }, field('Label', label), h('div', {}, h('span', { class: 'hint' }, 'Limit to vendors (none ticked = all)'), checks)), create),
+    h('div', { class: 'card' }, h('h2', {}, 'New key'), h('div', { class: 'fgrid' }, field('Label', label), h('div', {}, h('span', { class: 'hint' }, 'Limit to vendors (none ticked = all)'), checks)), h('label', { class: 'check' }, feedOnly, h('span', {}, 'Combined feed only', h('small', {}, ' — recommended for your website and partners: they can use /api/stock and /api/changes but never see vendor names or per-vendor lists.'))), create),
     h('div', { class: 'card' }, h('h2', {}, 'Existing keys'), keys.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Label', 'Key', 'Vendors', 'Created', 'Last used', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, keys.map((k) => h('tr', {}, h('td', {}, k.label), h('td', {}, h('code', {}, `${k.prefix}…`)), h('td', {}, k.vendors.includes('*') ? 'All' : k.vendors.join(', ')), h('td', {}, ago(k.createdAt)), h('td', {}, ago(k.lastUsedAt)),
+      h('tbody', {}, keys.map((k) => h('tr', {}, h('td', {}, k.label), h('td', {}, h('code', {}, `${k.prefix}…`)), h('td', {}, (k.vendors.includes('*') ? 'All' : k.vendors.join(', ')) + (k.feedOnly ? ' · feed only' : '')), h('td', {}, ago(k.createdAt)), h('td', {}, ago(k.lastUsedAt)),
         h('td', {}, k.revealable ? h('button', { class: 'btn small', onclick: () => showKey(k) }, 'Show key') : h('span', { class: 'hint', title: 'Created before keys could be shown again. Create a new key and revoke this one.' }, 'can’t be shown'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
 }
 
 // ---------- pricing & markup ----------
-const MARKUP_TYPES = [['none', 'No markup'], ['percent', 'Percent (%)'], ['perCarat', 'Dollars per carat ($/ct)']];
-const markupText = (m) => (!m || m.type === 'none' ? 'None' : m.type === 'invalid' ? 'INVALID' : m.type === 'percent' ? `+${m.value}%` : `+$${m.value}/ct`);
+const MARKUP_TYPES = [['none', 'No markup'], ['percent', 'Percent (%)'], ['perCarat', 'Dollars per carat ($/ct)'], ['tiered', 'Tiered (different markup by size or price)']];
+const ROUNDS = [['', 'No rounding'], ['1', 'Round up to the next $1'], ['5', 'Round up to the next $5'], ['10', 'Round up to the next $10'], ['50', 'Round up to the next $50'], ['100', 'Round up to the next $100']];
+const ruleText = (r) => (r.type === 'percent' ? `+${r.value}%` : `+$${r.value}/ct`);
+const markupText = (m) => {
+  if (!m || m.type === 'none') return m?.floor ? `Minimum margin ${m.floor}%` : 'None';
+  if (m.type === 'invalid') return 'INVALID';
+  const base = m.type === 'tiered' ? `Tiered by ${m.by === 'price' ? 'price' : 'carat'} (${m.tiers.map((t) => ruleText(t)).join(', ')})` : ruleText(m);
+  return base + (m.floor ? `, min ${m.floor}%` : '') + (m.round ? `, rounded up to $${m.round}` : '');
+};
 function markupEditor(initial) {
   const type = h('select', {}, MARKUP_TYPES.map(([v, l]) => h('option', { value: v, selected: v === initial.type }, l)));
-  const value = inp(initial.type === 'none' ? '' : initial.value, { type: 'number', min: '0', step: '0.01', placeholder: 'e.g. 15' });
-  const sync = () => { value.disabled = type.value === 'none'; if (type.value === 'none') value.value = ''; };
-  type.addEventListener('change', sync); sync();
-  return { type, value, get: () => ({ type: type.value, value: value.value === '' ? '' : Number(value.value) }) };
+  const value = inp(['none', 'tiered'].includes(initial.type) ? '' : initial.value, { type: 'number', min: '0', step: '0.01', placeholder: 'e.g. 15' });
+  const by = h('select', {}, [['carat', 'Tiers by carat size'], ['price', 'Tiers by stone price ($)']].map(([v, l]) => h('option', { value: v, selected: v === (initial.by ?? 'carat') }, l)));
+  const tiers = (initial.tiers ?? [{ upTo: 1, type: 'percent', value: '' }, { upTo: null, type: 'percent', value: '' }]).map((x) => ({ ...x }));
+  const tierBox = h('div', { class: 'tiers' });
+  const drawTiers = () => mount(tierBox,
+    ...tiers.map((x, i) => {
+      const last = i === tiers.length - 1;
+      const up = last ? h('span', { class: 'hint' }, `above ${tiers.length > 1 ? (by.value === 'price' ? '$' : '') + (tiers[i - 1].upTo || '…') : 'everything'}`) : inp(x.upTo, { type: 'number', min: '0', step: '0.01', placeholder: by.value === 'price' ? 'up to $' : 'up to ct' });
+      if (!last) up.addEventListener('input', () => { x.upTo = up.value === '' ? '' : Number(up.value); });
+      const tp = h('select', {}, [['percent', '%'], ['perCarat', '$/ct']].map(([v, l]) => h('option', { value: v, selected: v === x.type }, l)));
+      tp.addEventListener('change', () => { x.type = tp.value; });
+      const vl = inp(x.value, { type: 'number', min: '0', step: '0.01', placeholder: 'markup' });
+      vl.addEventListener('input', () => { x.value = vl.value === '' ? '' : Number(vl.value); });
+      const rm = tiers.length > 1 && h('button', { class: 'btn small', title: 'Remove this tier', onclick: () => { tiers.splice(i, 1); drawTiers(); } }, '✕');
+      return h('div', { class: 'row tier' }, h('span', { class: 'hint' }, last ? '' : 'up to'), up, tp, vl, rm);
+    }),
+    h('button', { class: 'btn small', onclick: () => { tiers.splice(tiers.length - 1, 0, { upTo: '', type: 'percent', value: '' }); drawTiers(); } }, '＋ Add tier'));
+  const floor = inp(initial.floor ?? '', { type: 'number', min: '0', step: '0.1', placeholder: 'none' });
+  const round = h('select', {}, ROUNDS.map(([v, l]) => h('option', { value: v, selected: v === String(initial.round ?? '') }, l)));
+  const simple = field('Amount', value), tierWrap = h('div', {}, field('Tiers', by), tierBox);
+  const sync = () => { simple.classList.toggle('hidden', !['percent', 'perCarat'].includes(type.value)); tierWrap.classList.toggle('hidden', type.value !== 'tiered'); if (type.value === 'tiered') drawTiers(); };
+  type.addEventListener('change', sync); by.addEventListener('change', () => type.value === 'tiered' && drawTiers());
+  const el = h('div', { class: 'medit' }, h('div', { class: 'fgrid' }, field('Type', type), simple), tierWrap,
+    h('div', { class: 'fgrid' }, field('Minimum margin (%)', floor, 'Never publish a price less than this far above the vendor\'s own price (e.g. 5 when a vendor\'s agreement requires it).'), field('Rounding', round, 'Applied last, always upward.')));
+  sync();
+  return { el, get: () => {
+    const m = { type: type.value };
+    if (m.type === 'percent' || m.type === 'perCarat') m.value = value.value === '' ? '' : Number(value.value);
+    if (m.type === 'tiered') { m.by = by.value; m.tiers = tiers.map((x, i) => ({ upTo: i === tiers.length - 1 ? null : x.upTo, type: x.type, value: x.value })); }
+    if (floor.value !== '') m.floor = Number(floor.value);
+    if (round.value !== '') m.round = Number(round.value);
+    return m;
+  } };
 }
 async function pricingPage(view) {
   const data = await api('GET', '/pricing');
@@ -584,18 +661,19 @@ async function pricingPage(view) {
   const preview = () => { clearTimeout(timer); timer = setTimeout(runPreview, 250); };
   const runPreview = async () => {
     const mine = ++seq, p = Number(pc.value), c = Number(ct.value);
-    if (g.type.value !== 'none' && g.value.value === '') { out.textContent = 'Enter an amount to see the result.'; return; }
+    const gm = g.get();
+    if ((gm.type === 'percent' || gm.type === 'perCarat') && gm.value === '') { out.textContent = 'Enter an amount to see the result.'; return; }
     try { const r = (await api('POST', '/pricing/preview', { markup: g.get(), item: { pricePerCarat: p, carat: c, totalPrice: Math.round(p * c * 100) / 100 } })).item; if (mine !== seq) return; out.textContent = `Vendor price $${p}/ct (total $${Math.round(p * c * 100) / 100}) becomes $${r.pricePerCarat}/ct (total $${r.totalPrice}) on your site.`; }
     catch (e) { if (mine === seq) out.textContent = e.message; }
   };
-  for (const el of [g.type, g.value, pc, ct]) el.addEventListener('input', preview);
+  for (const el of [g.el, pc, ct]) { el.addEventListener('input', preview); el.addEventListener('change', preview); }
   runPreview();
   // --- one card per vendor
   const cards = data.vendors.map((v) => {
     const own = v.pricing.mode === 'custom';
     const mode = h('select', {}, [['global', `Follow the global markup (${markupText(data.global)})`], ['custom', 'Use its own markup']].map(([val, l]) => h('option', { value: val, selected: val === v.pricing.mode }, l)));
     const ed = markupEditor(own ? v.pricing.markup : { type: 'percent', value: '' });
-    const box = h('div', { class: 'row' }, ed.type, ed.value);
+    const box = ed.el;
     const toggle = () => box.classList.toggle('hidden', mode.value !== 'custom');
     mode.addEventListener('change', toggle); toggle();
     const pricing = (hide) => ({ mode: v.pricing.mode, ...(v.pricing.markup ? { markup: v.pricing.markup } : {}), hide });
@@ -603,11 +681,11 @@ async function pricingPage(view) {
       await api('PUT', `/vendors/${v.id}`, { pricing: mode.value === 'custom' ? { mode: 'custom', markup: ed.get() } : { mode: 'global' } });
       toast(`${v.name}: markup saved`); reload();
     }) }, 'Save');
-    const active = !['none', 'invalid'].includes(v.effective.type);
+    const active = v.effective.type !== 'invalid' && (v.effective.type !== 'none' || v.effective.floor > 0 || v.effective.round > 0);
     const unmapped = v.priceMapped && !v.priceMapped.pricePerCarat && !v.priceMapped.totalPrice;
     return h('div', { class: 'card' },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, v.name), badge(v.status), h('span', { class: `badge ${active ? 'ok' : 'off'}` }, `${markupText(v.effective)} · ${v.effective.source === 'vendor' ? 'own setting' : 'global'}`)),
-      h('div', { class: 'fgrid' }, field('Markup for this vendor', mode), h('div', {}, box)),
+      h('div', { class: 'fgrid' }, field('Markup for this vendor', mode)), box,
       active && unmapped && h('div', { class: 'banner bad' }, 'This vendor’s price columns are not mapped to “pricePerCarat” / “totalPrice”, so the markup cannot be added. The website feed for this vendor is paused (it answers “not configured yet”) until you map them in the vendor’s Field mapping tab, so nobody sees the vendor’s own prices.'),
       active && v.otherPriceColumns.length > 0 && h('div', { class: 'banner warn' }, h('strong', {}, 'These other price-looking columns are published unchanged: '), v.otherPriceColumns.join(', '), '. If any of them is a cost price, hide it. ',
         h('button', { class: 'btn small', onclick: async () => { try { await api('PUT', `/vendors/${v.id}`, { pricing: pricing([...v.hidden, ...v.otherPriceColumns]) }); toast('Columns hidden from the feed'); reload(); } catch (e) { fail(e); } } }, 'Hide these columns')),
@@ -621,7 +699,7 @@ async function pricingPage(view) {
     data.problem && h('div', { class: 'banner bad' }, h('strong', {}, 'The global pricing file has a problem, so the website feed is paused: '), data.problem, ' Save the global markup below to repair it.'),
     h('div', { class: 'card' }, h('h2', {}, 'Global markup'),
       h('p', { class: 'hint' }, 'Applies to every vendor that does not have its own setting below. Added to the price per carat and the total price. Prices a vendor leaves empty or at 0 stay as they are.'),
-      h('div', { class: 'fgrid' }, field('Type', g.type), field('Amount', g.value)),
+      g.el,
       h('div', { class: 'row' }, saveG),
       h('h3', {}, 'Try it'), h('div', { class: 'fgrid' }, field('Vendor price per carat ($)', pc), field('Carat', ct)), out),
     h('h2', { class: 'sub' }, 'By vendor'), cards,
@@ -629,11 +707,80 @@ async function pricingPage(view) {
 }
 
 // ---------- activity ----------
+async function feedPage(view) {
+  const o = await api('GET', '/feed');
+  const origin = (state.me?.baseUrl || location.origin).replace(/\/$/, '');
+  const link = (p) => h('div', { class: 'row' }, h('code', { class: 'grow' }, origin + p), h('button', { class: 'btn small', onclick: () => copy(origin + p) }, 'Copy'));
+  const sw = {};
+  const SW = [['dedupe', 'List a certificate only once', 'If two vendors offer the same certificate, only the cheapest offer is published.'], ['requirePrice', 'Hide stones without a price', 'Stones whose vendor price is empty or 0.'],
+    ['requireImage', 'Hide stones without a picture', 'Leave off unless your website needs a picture for every stone.'], ['requireCertificate', 'Hide stones without a certificate number', '']];
+  const switches = SW.map(([key, label, help]) => { sw[key] = h('input', { type: 'checkbox', checked: o.settings[key] }); return h('label', { class: 'check' }, sw[key], h('span', {}, label, help && h('small', {}, ` — ${help}`))); });
+  const saveSw = h('button', { class: 'btn primary', onclick: () => busy(saveSw, async () => { await api('PUT', '/feed/settings', Object.fromEntries(SW.map(([k]) => [k, sw[k].checked]))); toast('Saved'); reload(); }) }, 'Save');
+  const rows = o.vendors.map((v) => {
+    const a = inp(v.alias, { maxlength: '12' });
+    const save = h('button', { class: 'btn', onclick: () => busy(save, async () => { await api('PUT', `/feed/alias/${v.id}`, { alias: a.value }); toast('Saved'); reload(); }) }, 'Save');
+    const shuf = h('button', { class: 'btn small', title: 'Pick a new random name', onclick: () => busy(shuf, async () => { await api('PUT', `/feed/alias/${v.id}`, { shuffle: true }); reload(); }) }, '↻');
+    return h('tr', {}, h('td', {}, v.name), h('td', {}, badge(v.status)), h('td', {}, h('div', { class: 'row narrow' }, a, save, shuf)), h('td', {}, v.inFeed ? v.items.toLocaleString() : h('span', { class: 'hint' }, v.status === 'live' ? 'no data yet' : 'only live vendors')));
+  });
+  const q = inp('shape=Round&carat_min=1&color=D-F&sort=price&limit=10', { placeholder: 'shape=Round&carat_min=1' });
+  const out = h('div', {});
+  const run = h('button', { class: 'btn', onclick: () => busy(run, async () => {
+    const r = await api('GET', `/feed/preview?${q.value.replace(/^\?/, '')}`);
+    mount(out, h('p', { class: 'hint' }, `${r.matches.toLocaleString()} of ${r.total.toLocaleString()} stones match. Showing ${r.items.length}.`),
+      r.items.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['id', 'shape', 'carat', 'color', 'clarity', 'cut', 'lab', 'certificateNo', 'pricePerCarat', 'totalPrice'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, r.items.map((it) => h('tr', {}, ['id', 'shape', 'carat', 'color', 'clarity', 'cut', 'lab', 'certificateNo', 'pricePerCarat', 'totalPrice'].map((x) => h('td', {}, cellText(it[x])))))))) : null);
+  }) }, 'Try it');
+  const d = o.dropped;
+  mount(view,
+    h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Combined feed'), h('div', { class: 'sub' }, 'All live vendors in one clean list, under neutral supplier names. Give your website these addresses (with an API key).')), h('button', { class: 'btn', onclick: reload }, 'Refresh')),
+    h('div', { class: 'card' }, h('h2', {}, 'Addresses'), link('/api/stock'), link('/api/changes'), link('/api/docs'), h('p', { class: 'hint' }, `${o.total.toLocaleString()} stones in the feed right now. Left out: ${d.noPrice.toLocaleString()} without a price, ${d.duplicates.toLocaleString()} duplicate certificates${d.noImage ? `, ${d.noImage.toLocaleString()} without a picture` : ''}${d.noCertificate ? `, ${d.noCertificate.toLocaleString()} without a certificate` : ''}.`)),
+    h('div', { class: 'card' }, h('h2', {}, 'Public supplier names'), h('p', { class: 'hint' }, 'The combined feed never shows a vendor\'s real name or id: stones carry this short name instead (2-12 lowercase letters or digits). Picture, video and certificate links still point to the vendor\'s own servers.'),
+      h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Vendor', 'Status', 'Public name', 'Stones in feed'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Clean-up rules'), h('div', { class: 'checks' }, switches), h('div', { class: 'row' }, saveSw)),
+    h('div', { class: 'card' }, h('h2', {}, 'Try a search'), h('p', { class: 'hint' }, 'The same filters your website can use. See the API page for the full list.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, q), run), out));
+}
+
+async function monitorPage(view) {
+  const [m, { vendors }] = await Promise.all([api('GET', '/monitor'), api('GET', '/vendors')]);
+  const secret = (label, name, set, ph, help) => {
+    const i = h('input', { type: 'password', autocomplete: 'off', placeholder: set ? 'saved - type to replace' : ph });
+    const b = h('button', { class: 'btn', onclick: () => busy(b, async () => { await api('PUT', `/monitor/channel/${name}`, { value: i.value.trim() }); toast(i.value.trim() ? 'Saved' : 'Removed'); reload(); }) }, 'Save');
+    return h('div', { class: 'f' }, h('span', {}, label, ' ', h('span', { class: `badge ${set ? 'ok' : 'unverified'}` }, set ? 'set' : 'not set')), h('div', { class: 'row' }, i, b), help && h('small', {}, help));
+  };
+  const fails = inp(m.settings.failures, { type: 'number' }), drop = inp(m.settings.dropPct, { type: 'number' });
+  const test = h('button', { class: 'btn', onclick: () => busy(test, async () => { const r = await api('POST', '/monitor/test'); r.sent.length ? toast(`Test alert sent via ${r.sent.join(' and ')}`) : toast(r.errors.length ? `Not delivered: ${r.errors.join('; ')}` : 'Add an alert channel first', !r.sent.length); reload(); }) }, 'Send a test alert');
+  const saveSettings = h('button', { class: 'btn', onclick: () => busy(saveSettings, async () => { await api('PUT', '/monitor/settings', { failures: Number(fails.value), dropPct: Number(drop.value) }); toast('Saved'); reload(); }) }, 'Save');
+  const rows = vendors.map((v) => {
+    const s = m.vendors[v.id] ?? {};
+    const every = inp(v.schedule?.everyMinutes ?? '', { type: 'number', placeholder: 'off', min: 5, max: 1440 });
+    const save = h('button', { class: 'btn', onclick: () => busy(save, async () => { await api('PUT', `/vendors/${v.id}`, { schedule: { everyMinutes: every.value === '' ? null : Number(every.value) } }); toast('Saved'); reload(); }) }, 'Save');
+    const state = v.status !== 'live' ? h('span', { class: `badge ${v.status}` }, v.status) : !v.schedule ? h('span', { class: 'hint' }, 'manual only') : s.down ? h('span', { class: 'badge bad' }, 'failing') : s.lastOk ? h('span', { class: 'badge ok' }, 'ok') : h('span', { class: 'hint' }, 'waiting');
+    const next = v.schedule && v.status === 'live' && s.nextDue ? (Date.parse(s.nextDue) <= Date.now() ? 'due now' : `in ${Math.max(1, Math.round((Date.parse(s.nextDue) - Date.now()) / 60000))} min`) : '';
+    return h('tr', {}, h('td', {}, h('a', { href: `#/vendor/${v.id}` }, v.name)), h('td', {}, state), h('td', {}, h('div', { class: 'row narrow' }, every, save)), h('td', {}, s.lastOk ? ago(s.lastOk) : 'never'), h('td', {}, next), h('td', {}, s.runs ? `${s.uptimePct}% · ${s.avgMs === null ? '-' : s.avgMs < 1000 ? s.avgMs + ' ms' : (s.avgMs / 1000).toFixed(1) + ' s'}` : ''), h('td', { class: 'hint' }, s.lastError ? s.lastError.slice(0, 120) : ''));
+  });
+  mount(view,
+    h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Auto-refresh & alerts'), h('div', { class: 'sub' }, 'Keep every vendor\'s stock fresh in the background, and get a message when something goes wrong. Your website keeps getting the last good data meanwhile.')), h('button', { class: 'btn', onclick: reload }, 'Refresh')),
+    h('div', { class: 'card' }, h('h2', {}, 'Automatic refresh'), h('p', { class: 'hint' }, 'Type how often (in minutes, 5 to 1440) each live vendor should be fetched. Leave empty for manual only. A vendor that limits requests is never called faster than it allows.'),
+      h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Vendor', 'State', 'Refresh every (min)', 'Last good refresh', 'Next', 'Uptime · speed', 'Last problem'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Where alerts go'), h('p', { class: 'hint' }, 'These are stored on the server and never shown again after saving. Use one or both.'),
+      h('div', { class: 'fgrid' },
+        secret('Webhook address (Slack, Teams, Make, Zapier ...)', 'ALERT_WEBHOOK_URL', m.channels.webhook, 'https://hooks.example.com/...', 'Must be a public https address.'),
+        h('div', {}, secret('Telegram bot token', 'TELEGRAM_BOT_TOKEN', m.channels.telegramToken, '123456789:ABC...', 'Create a bot with @BotFather in Telegram and copy its token.'), secret('Telegram chat id', 'TELEGRAM_CHAT_ID', m.channels.telegramChat, '123456789', 'Send your bot a message, then open its getUpdates page to find your chat id.'))),
+      h('div', { class: 'row' }, test, h('span', { class: 'hint' }, m.channels.telegram || m.channels.webhook ? '' : 'No channel is set up yet - alerts are only recorded in the list below.'))),
+    h('div', { class: 'card' }, h('h2', {}, 'When to alert'), h('div', { class: 'fgrid' }, field('Failed refreshes in a row', fails, 'Alert after this many failures (once, then again when the vendor is back).'), field('Stock drop (%)', drop, 'Alert if a refresh returns this much fewer stones than before - often a partial list from the vendor.')), saveSettings),
+    h('div', { class: 'card' }, h('h2', {}, 'Recent alerts'), m.alerts.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Alert', 'Details', 'Delivered'].map((x) => h('th', {}, x)))), h('tbody', {}, m.alerts.map((a) => h('tr', {}, h('td', {}, ago(a.at)), h('td', {}, a.title), h('td', { class: 'hint' }, (a.message ?? '').slice(0, 200)), h('td', {}, a.sent.length ? a.sent.join(', ') : a.errors.length ? h('span', { class: 'badge bad' }, 'failed') : 'not sent')))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
+}
+
 async function activityPage(view) {
-  const { events } = await api('GET', '/events');
+  const [{ events }, { entries }] = await Promise.all([api('GET', '/events'), api('GET', '/audit').catch(() => ({ entries: [] }))]);
   mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Activity log'), h('div', { class: 'sub' }, 'Recent fetches, tests, setups and changes (kept in memory since the last restart).')), h('button', { class: 'btn', onclick: reload }, 'Refresh')),
     h('div', { class: 'card' }, events.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Type', 'Vendor', 'Result', 'Detail', 'ms'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, events.map((e) => h('tr', {}, h('td', {}, ago(e.ts)), h('td', {}, e.kind), h('td', {}, e.vendor ?? ''), h('td', {}, e.ok === undefined ? '' : h('span', { class: `badge ${e.ok ? 'ok' : 'bad'}` }, e.ok ? 'ok' : 'failed')), h('td', {}, e.detail), h('td', {}, e.ms ?? '')))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
+      h('tbody', {}, events.map((e) => h('tr', {}, h('td', {}, ago(e.ts)), h('td', {}, e.kind), h('td', {}, e.vendor ?? ''), h('td', {}, e.ok === undefined ? '' : h('span', { class: `badge ${e.ok ? 'ok' : 'bad'}` }, e.ok ? 'ok' : 'failed')), h('td', {}, e.detail), h('td', {}, e.ms ?? '')))))) : h('p', { class: 'hint' }, 'Nothing yet.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', { class: 'hint' }, 'Download all vendors, their documents, pricing, public names and alert settings as one file. It does not contain passwords, API keys or the stock itself (the server\'s daily backup covers those).'),
+      h('a', { class: 'btn', href: '/admin/api/backup', download: '' }, 'Download settings backup')),
+    h('div', { class: 'card' }, h('h2', {}, 'Who did what'), h('p', { class: 'hint' }, 'Every change made in this console and every sign-in attempt, kept on the server (the address is the one the server saw). Request contents and passwords are never recorded.'),
+      entries.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Address', 'Action', 'Result'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, entries.map((e) => h('tr', {}, h('td', {}, ago(e.at)), h('td', {}, e.ip), h('td', {}, h('code', {}, `${e.method} ${e.path}`)), h('td', {}, h('span', { class: `badge ${e.status < 400 ? 'ok' : 'bad'}` }, e.status < 400 ? 'ok' : `refused (${e.status})`))))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
 }
 
 boot();

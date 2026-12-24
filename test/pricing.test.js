@@ -212,3 +212,62 @@ test('editing a vendor without mentioning pricing keeps hidden columns; strict n
   for (const pricing of [5, 'x', true, []]) assert.throws(() => hub.update('v1', { pricing }), /must be an object/);
   assert.deepEqual(hub.previewMarkup({ markup: { type: 'percent', value: 15 }, item: { pricePerCarat: 100.5 } }), { pricePerCarat: 115.58 });
 });
+
+// ---------- tiers, minimum margin, rounding ----------
+const TIERS = { type: 'tiered', by: 'carat', tiers: [{ upTo: 1, type: 'percent', value: 20 }, { upTo: 3, type: 'percent', value: 12 }, { upTo: null, type: 'perCarat', value: 100 }] };
+
+test('tiered markup picks the tier by carat size (inclusive upper bound) and the last tier for the rest', () => {
+  const { hub } = rig();
+  const p = (carat, ppc = 1000) => hub.previewMarkup({ markup: TIERS, item: { carat, pricePerCarat: ppc, totalPrice: ppc * carat } });
+  assert.equal(p(0.5).pricePerCarat, 1200);
+  assert.equal(p(1).pricePerCarat, 1200, '1.00 ct is in the first tier');
+  assert.equal(p(1.01).pricePerCarat, 1120);
+  assert.equal(p(3).pricePerCarat, 1120);
+  assert.equal(p(3.01).pricePerCarat, 1100);
+  assert.equal(p(5).totalPrice, 5500, 'per-carat tier adds $100 x 5 ct to the total');
+  assert.equal(p(undefined).pricePerCarat, 1100, 'unreadable size falls to the last tier');
+});
+
+test('tiered by price uses the vendor cost total', () => {
+  const { hub } = rig();
+  const m = { type: 'tiered', by: 'price', tiers: [{ upTo: 1000, type: 'percent', value: 30 }, { upTo: null, type: 'percent', value: 10 }] };
+  assert.equal(hub.previewMarkup({ markup: m, item: { carat: 0.5, pricePerCarat: 1000, totalPrice: 500 } }).totalPrice, 650);
+  assert.equal(hub.previewMarkup({ markup: m, item: { carat: 2, pricePerCarat: 1000, totalPrice: 2000 } }).totalPrice, 2200);
+});
+
+test('minimum margin is a floor under any markup; rounding goes up and never undercuts the floor', () => {
+  const { hub } = rig();
+  const item = { carat: 1, pricePerCarat: 1000, totalPrice: 1000, rapPrice: 2000, discount: -50 };
+  assert.equal(hub.previewMarkup({ markup: { type: 'percent', value: 2, floor: 5 }, item }).totalPrice, 1050, 'a 2% markup is lifted to the 5% floor');
+  assert.equal(hub.previewMarkup({ markup: { type: 'percent', value: 8, floor: 5 }, item }).totalPrice, 1080, 'a markup above the floor is untouched');
+  assert.equal(hub.previewMarkup({ markup: { type: 'none', floor: 5 }, item }).pricePerCarat, 1050, 'a floor alone is enough');
+  assert.equal(hub.previewMarkup({ markup: { type: 'percent', value: 10, round: 50 }, item: { carat: 1, pricePerCarat: 1011, totalPrice: 1011 } }).pricePerCarat, 1150, '1112.10 rounds up to the next 50');
+  const r = hub.previewMarkup({ markup: { type: 'percent', value: 2, floor: 5, round: 10 }, item });
+  assert.equal(r.pricePerCarat, 1050);
+  assert.ok(r.pricePerCarat >= 1050);
+  assert.equal(r.discount, -47.5, 'discount follows the published price');
+  assert.deepEqual(hub.previewMarkup({ markup: { type: 'percent', value: 10, floor: 5 }, item: { carat: 1, pricePerCarat: 0, totalPrice: 0 } }), { carat: 1, pricePerCarat: 0, totalPrice: 0 }, 'no-price placeholders stay');
+});
+
+test('markup rules are validated with friendly messages', () => {
+  const { hub } = rig();
+  const bad = (markup, re) => assert.throws(() => hub.previewMarkup({ markup, item: {} }), re);
+  bad({ type: 'tiered', tiers: [] }, /1 to 12 tiers/);
+  bad({ type: 'tiered', tiers: [{ upTo: 2, value: 5 }, { upTo: 1, value: 5 }, { upTo: null, value: 1 }] }, /larger than the previous/);
+  bad({ type: 'tiered', tiers: [{ upTo: 2, value: 5 }] }, /"up to" must be a number|last tier/);
+  bad({ type: 'tiered', tiers: [{ upTo: 2, value: 5 }, { upTo: 9, value: 5 }] }, /last tier covers everything/);
+  bad({ type: 'tiered', by: 'color', tiers: [{ upTo: null, value: 5 }] }, /carat" or "price/);
+  bad({ type: 'percent', value: 5, floor: -1 }, /minimum margin/);
+  bad({ type: 'percent', value: 5, round: 7 }, /round up to/);
+  bad({ type: 'sneaky' }, /type must be/);
+});
+
+test('tiers, floor and rounding work end to end per vendor and show in the overview', async () => {
+  const { hub } = rig();
+  hub.update('v1', { pricing: { mode: 'custom', markup: { type: 'tiered', by: 'carat', tiers: [{ upTo: 1.2, type: 'percent', value: 10 }, { upTo: null, type: 'percent', value: 5 }], floor: 6 } } });
+  const items = await stock(hub, 'v1');
+  assert.equal(items[0].pricePerCarat, 1060, 'A1 (1.5 ct) is in the last tier (5%), lifted to the 6% floor');
+  assert.equal(items[0].totalPrice, 1590);
+  assert.equal(items[1].pricePerCarat, 0, 'no-price placeholder stays');
+  assert.equal(hub.pricingOverview().vendors.find((v) => v.id === 'v1').effective.floor, 6);
+});

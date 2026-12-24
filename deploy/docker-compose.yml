@@ -1,0 +1,58 @@
+# Diacrown Stock Hub on one small server: the hub (private) behind Caddy (automatic https).
+# Usage (from this folder):  docker compose up -d --build
+name: stockhub
+services:
+  hub:
+    build: ..
+    image: diacrown-stock-hub:latest
+    restart: unless-stopped
+    environment:
+      PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in deploy/.env}
+      ADMIN_PASSWORD: ${HUB_ADMIN_PASSWORD:?set HUB_ADMIN_PASSWORD in deploy/.env}
+      TRUST_PROXY: "1"
+      COOKIE_SECURE: "1"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    volumes:
+      - ${DATA_PATH:-/srv/stockhub/data}:/data   # vendors, secrets (.env), cache, API keys - back this folder up
+    expose:
+      - "8787"                                   # reachable only by Caddy, never published to the internet
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      hub:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./admin-auth.caddy:/etc/caddy/admin-auth.caddy:ro   # created by ./make-admin-login.sh
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:

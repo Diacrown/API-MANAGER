@@ -26,7 +26,7 @@ The first time it installs its components (about a minute), starts the hub and o
 
 Developers: `npm start` does the same as the launchers; `npm run demo` runs the console against fake vendors (password `demo`).
 
-Everything below is done **in the console**.
+Everything below is done **in the console**. Pages: **Dashboard**, **Combined feed** (merge settings and public supplier names), **Pricing & markup** (percent, per-carat or tiered, minimum margin, rounding), **API keys**, **Auto-refresh & alerts**, **Activity log**.
 
 ## What you do in the console
 
@@ -48,6 +48,7 @@ Other tabs: **Connection** (all settings; SOAP: read WSDL · REST: auth, URL par
 | Type | Covers |
 |---|---|
 | **SOAP 1.1** | .NET `.asmx` web services (e.g. Akarsh). WSDL is read automatically. |
+| **File upload** | vendors with no API: you upload the CSV they send (Excel: *Save As → CSV* first). Each upload (up to 15 MB, roughly 150,000 stones) replaces the stock and records new / sold / repriced stones. |
 | **REST / HTTP** | any URL that returns **JSON, XML or CSV** (including plain CSV/XML file downloads). Auth: none · Bearer token · Basic (user + password) · API key in a header · API key in the URL · **log in first, then use the token it returns** (e.g. Ankit Gems) · **login inside the URL path**, like `…/GetInventory/{username}/{password}` (e.g. Glow Star). GET or POST (JSON or form body). Pagination: **page number**, **offset**, or **next link / cursor** in the response; page numbers can go in the URL or inside a JSON body (`{"data":{"page":2}}`). A per-vendor **request limit** ("one request every 5 minutes") is enforced by the hub. |
 
 Not covered yet: FTP/SFTP drops, full OAuth2 flows (refresh tokens etc.; a simple "log in, get a token" call *is* covered), GraphQL. REST safety rules: redirects to a *different host* and next-links pointing elsewhere are refused (so credentials never leak), a vendor that ignores the page parameter cannot loop forever, and there is a max-pages cap (default 100).
@@ -60,11 +61,18 @@ Prices in every response already include your markup (see **Pricing & markup**);
 | `GET /api/suppliers` | vendors, status, last fetch |
 | `GET /api/suppliers/:id` | one vendor |
 | `GET /api/stock/:id?limit=100&offset=0&refresh=1` | `{ supplier, fetchedAt, count, cache: hit\|miss\|stale, fields, items[] }` (`limit` ≤ 1000) |
+| `GET /api/stock?shape=Round&color=D-F&clarity=IF-VS2&carat_min=1&price_max=20000&sort=ppc&limit=100` | **the combined feed**: every live vendor merged into one cleaned, de-duplicated list under neutral supplier names. Many more filters in `/api/docs` |
+| `GET /api/changes?since=2025-01-01&type=added\|removed\|repriced` | new / sold / repriced stones (30 days kept) |
+| `GET /api/openapi.json`, `GET /api/docs` | machine-readable and human-readable API documentation (public; no vendor information) |
 | `GET /health` | `{ ok: true }` |
+
+Keys can be **combined feed only** (tick the box when creating a key): they can use `/api/stock` and `/api/changes` but never see vendor names or per-vendor lists. Use that kind for your website and partners. Each key is limited to `API_RATE_LIMIT_PER_MINUTE` requests a minute (default 300; `0` turns it off).
 
 Call it from your site's **server side** (or a serverless function); keep the key out of browser code. The hub caches each vendor (default 15 min), shares one upstream call between simultaneous requests, and serves the last good data if the vendor is down (`cache: "stale"`). Paused/retired vendors return 503.
 
 ## Putting it online (so the links are live)
+**Recommended:** follow [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) (small Amazon Lightsail server in Mumbai, https, a second login in front of the console, backups, one-command updates). The files are in `deploy/`.
+
 The hub must run somewhere that can reach the vendors and keeps a disk (it stores vendors, secrets, cache and keys). A small VPS, Render, Fly.io or Railway all work.
 
 **Docker** (image provided, not yet built/tested by the author — the build sandbox had no Docker daemon):
@@ -88,6 +96,9 @@ or without Docker: `HOST=0.0.0.0 PORT=8787 npm start` under systemd/pm2. Then:
 | `TRUST_PROXY` | `1` = trust `X-Forwarded-For` for the login throttle (only behind your own reverse proxy) |
 | `PUBLIC_BASE_URL` | public address shown in links |
 | `ALLOWED_ORIGINS` | CORS allow-list for the public API (comma-separated) |
+| `API_RATE_LIMIT_PER_MINUTE` | requests per key per minute on the public API (default 300, `0` = no limit) |
+| `ALERT_WEBHOOK_URL` | where alerts are posted (https, public address only). Set from **Auto-refresh & alerts**, write-only |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | alternative alert channel (also set from the console) |
 | `HOST` / `PORT` | bind address (default `127.0.0.1:8787`) |
 | `DATA_DIR`, `SUPPLIERS_DIR`, `ENV_FILE` | where data, vendor folders and secrets live |
 | `<VENDOR>_USERNAME` … | per-vendor secrets, names declared in each `supplier.json` |
@@ -109,4 +120,8 @@ CLI equivalents still exist: `node src/cli.js list | inspect <id> | fetch <id> [
 * API keys are checked against a SHA-256 hash. An encrypted copy (AES-256-GCM) is also kept so you can click **Show key** later; it asks for your admin password again. The encryption secret is a file beside the key list (`data/api-keys.json.secret`, owner-only, never committed) - anyone who copies the whole `data/` folder could read the keys, so treat backups of it like `.env`. For stronger protection set `KEY_VAULT_SECRET` (any long random text, kept outside `data/`). If you change or lose it, old keys can no longer be shown - create new ones.
 * The console can call any URL you configure for a vendor — keep the admin password private.
 * First-time password setup is accepted only from the same computer (loopback, no proxy headers) and only while no password exists; on a server (`HOST` other than localhost) a password is generated instead.
-* Tests: `npm test` (about 106 tests against mock SOAP and REST vendors).
+* Every change in the console and every sign-in attempt is kept in `data/audit.log` (shown under **Activity log → Who did what**; bodies and passwords are never recorded). Every vendor-settings change keeps the previous version (last 30) and can be restored from the vendor's Overview page. **Activity log → Download settings backup** gives a file with vendors, docs, pricing and alert settings (never passwords or keys).
+* Alert webhooks must be https to a public address; the connection itself refuses private addresses (DNS-rebinding safe) and never follows redirects.
+* Not built yet: two-factor login (the AWS guide puts a second password in front of the console instead), an image proxy (vendor image links are passed through), user roles, currency conversion, `.xlsx` upload.
+* Tests: `npm test` (about 161 tests against mock SOAP and REST vendors).
+
