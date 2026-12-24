@@ -36,7 +36,7 @@ const DICT = {
   imageUrl: 'imageurl image photo photourl imagelink imgurl diamondimage diamondimg',
   videoUrl: 'videourl diamondvideo video v360 videolink vidurl videos jsonvideolink mp4videolink',
   location: 'location loc country city',
-  status: 'status availability avail',
+  status: 'status availability avail stnstatus stonestatus',
 };
 const LOOKUP = new Map(); // word -> { canon, rank }
 for (const [canon, words] of Object.entries(DICT)) words.split(' ').forEach((w, rank) => { if (!LOOKUP.has(w)) LOOKUP.set(w, { canon, rank }); });

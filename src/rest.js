@@ -9,7 +9,7 @@ export class RestError extends Error {
   }
 }
 
-export const HEADER_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/;
+export const HEADER_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 export const PARAM_RE = /^[\w.\-[\]]{1,60}$/;
 export const BLOCKED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'cookie']);
 const MASK = '********';
@@ -114,11 +114,11 @@ async function login(s, valueFor, { fetchImpl, timeoutMs, redact }) {
   if (res.text.trimStart().startsWith('<')) { // XML reply, e.g. <Response><Status>200</Status><Token>...</Token></Response>
     try { json = parseXmlText(res.text); } catch { throw new RestError('The login address answered with XML that could not be read.'); }
     const r = json?.Response ?? json?.response;
-    if (r && typeof r === 'object' && r.Status !== undefined && String(r.Status) !== '200') throw new RestError(`Login rejected: ${String(r.Message || `status ${r.Status}`).slice(0, 200)}`);
+    if (r && typeof r === 'object' && r.Status !== undefined && String(r.Status) !== '200') throw new RestError(`Login rejected: ${redact(String(r.Message || `status ${r.Status}`)).slice(0, 200)}`);
   } else {
     try { json = JSON.parse(res.text); } catch { throw new RestError('The login address did not answer with JSON or XML - check the login URL.'); }
   }
-  if (json && typeof json === 'object' && (json.success === false || (json.error && !json.success))) throw new RestError(`Login rejected: ${String(json.message ?? json.error ?? 'no reason given').slice(0, 200)}`);
+  if (json && typeof json === 'object' && (json.success === false || (json.error && !json.success))) throw new RestError(`Login rejected: ${redact(String(json.message ?? json.error ?? 'no reason given')).slice(0, 200)}`);
   const t = dig(json, tokenPath);
   if ((typeof t !== 'string' && typeof t !== 'number') || t === '') throw new RestError(`Login answered, but no token was found at "${tokenPath}". The reply has: ${Object.keys(json && typeof json === 'object' ? json : {}).slice(0, 8).join(', ') || 'nothing'}.`);
   if (!TOKEN_RE.test(String(t))) throw new RestError('Login answered, but the token contains characters that cannot be sent in a header (spaces, line breaks or non-ASCII). Check the token path.');
@@ -173,19 +173,25 @@ export async function fetchRest(s, valueFor, { fetchImpl = fetch, firstPageOnly 
   const origin = new URL(s.endpoint).origin;
   // "Log in, get a token, then fetch" vendors: one login per refresh, reused for every page.
   const token = s.rest?.auth?.type === 'login' ? await login(s, valueFor, { fetchImpl, timeoutMs, redact: redactBase }) : undefined;
-  const redact = (x) => redactBase(token && token.length >= 4 ? String(x).split(token).join('[hidden]') : String(x)); // the session token is a secret too
+  const redact = (x) => redactBase(token && token.length >= 4 ? String(x).split(token).join('[hidden]') : String(x), token ? [token] : []); // the session token is a secret too
+  /** Parse a reply; if it cannot be read, build the error from the REDACTED text so a secret is hidden before the message is cut short. */
+  const parseSafe = (text) => {
+    try { return parsePayload(text, { recordPath: s.response?.recordPath }); }
+    catch (e) { if (!(e instanceof PayloadError)) throw e; try { parsePayload(redact(text), { recordPath: s.response?.recordPath }); } catch (e2) { if (e2 instanceof PayloadError) throw e2; } throw e; }
+  };
 
   const filled = new URL(fillEndpoint(s, valueFor)); // the endpoint with the {placeholders} filled in: "next" links are resolved against it
   for (;;) {
     const res = await send(buildRequest(s, valueFor, { page, token }), { fetchImpl, timeoutMs, redact });
     out.pages++;
-    if (out.pages === 1) { out.raw = res.text; out.status = res.status; }
+    if (out.pages === 1) { out.raw = redact(res.text); out.status = res.status; }
     let parsed;
     try {
       if (looksHtml(res.text)) throw new PayloadError('The vendor returned a web page instead of data (wrong URL, or a login screen). Check the endpoint and credentials.');
-      parsed = parsePayload(res.text, { recordPath: s.response?.recordPath });
+      parsed = parseSafe(res.text);
     } catch (e) {
-      if (lenient && out.pages === 1 && e instanceof PayloadError) { out.parseError = e.message; return out; }
+      if (lenient && out.pages === 1 && e instanceof PayloadError) { out.parseError = redact(e.message); return out; }
+      if (e instanceof PayloadError) throw new PayloadError(redact(e.message));
       throw e;
     }
     out.format ??= parsed.format;

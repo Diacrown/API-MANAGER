@@ -33,6 +33,7 @@ function secretForms(v) {
     hex(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)(pct), // servers that also encode ! ' ( ) *
     hex(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())(pct), everyChar, hex(/%[0-9a-f]{2}/g, (m) => m.toUpperCase())(everyChar),
     b64, b64.replace(/=+$/, ''), Buffer.from(v).toString('base64url'),
+    new URLSearchParams({ k: v }).toString().slice(2), new URLSearchParams({ k: v }).toString().slice(2).replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()), // what a GET login puts in the URL
     JSON.stringify(v).slice(1, -1), v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
   ])].filter((x) => x.length >= 4);
 }
@@ -125,7 +126,7 @@ export function createHub({
     const snap = readSnapshot(s.id);
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
-      https: s.endpoint.startsWith('https:') && (s.rest?.auth?.type !== 'login' || String(s.rest.auth.url).startsWith('https:')), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
+      https: /^https:/i.test(s.endpoint) && (s.rest?.auth?.type !== 'login' || /^https:/i.test(String(s.rest.auth.url))), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
       credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s),
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };

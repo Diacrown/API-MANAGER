@@ -53,6 +53,21 @@ export function startRestMock({ port = 0, rows = 120, pageSize = 50, minInterval
         json(200, { success: true, statusCode: 200, data: { stocks: all, total: all.length } });
       });
     }
+    // --- OAuth-style password grant (form body) -> JSON access_token -> Bearer StockList?dt= (all values fake)
+    if (path === '/sd/token' && req.method === 'POST') {
+      let b = ''; req.on('data', (c) => (b += c)); return req.on('end', () => {
+        stats.logins++; const f = Object.fromEntries(new URLSearchParams(b));
+        stats.bodies.push({ form: f, contentType: req.headers['content-type'] });
+        if (f.username !== FAKE.user || f.password !== FAKE.pass || f.grant_type !== 'password') return json(400, { error: 'invalid_grant', error_description: 'The user name or password is incorrect.' });
+        json(200, { access_token: FAKE.sessionToken, token_type: 'bearer', expires_in: 259199 });
+      });
+    }
+    if (path === '/sd/StockList') {
+      stats.bodies.push({ dt: u.searchParams.get('dt'), auth: req.headers.authorization });
+      if (req.headers.authorization !== `Bearer ${FAKE.sessionToken}`) return json(401, { Message: 'Authorization has been denied for this request.' });
+      if (!u.searchParams.get('dt')) return json(400, { Message: 'dt is required' });
+      return json(200, all.slice(0, 40).map((r, i) => ({ RowNo: i + 1, WEB_DATE: '2021-09-18T12:48:33.66', StnStatus: 'Available', PacketNo: `SD-${i}`, Cts: r.weight, S_CODE: 'R', Shape: 'ROUND', C_CODE: 2, Color: 'E', Q_CODE: 3, Purity: 'VVS1', CT_CODE: 1, Cut: 'EX' })));
+    }
     // --- vendor that swaps an API key (request header) for a token (XML reply), then lists stones as a JSON array (all values fake)
     if (path === '/pb/token') {
       stats.logins++;

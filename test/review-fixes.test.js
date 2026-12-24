@@ -162,3 +162,50 @@ test('validation: page numbers in the body need a POST with a body; the https fl
 test('mapping: "Depth %" is the percentage and plain "Depth" is millimetres', () => {
   assert.deepEqual(suggestMapping(['Depth', 'Depth %', 'Table %']), { Depth: 'depth', 'Depth %': 'depthPct', 'Table %': 'tablePct' });
 });
+
+// ---- review of the GET / XML login work ----
+const loginHub = (env, replies, bodyType = 'header') => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rev-'));
+  fs.mkdirSync(path.join(dir, 's', 'v1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 's', 'v1', 'supplier.json'), JSON.stringify({ id: 'v1', name: 'V1', protocol: 'rest', endpoint: 'https://v.example/stones',
+    rest: { method: 'GET', auth: { type: 'login', url: 'https://v.example/token', bodyType, fields: [{ name: 'api_key', env: 'V1_KEY' }], tokenPath: 'Response.Token', headerName: 'token', prefix: '' }, query: [], headers: [], body: { type: 'none', fields: [] }, pagination: { type: 'none' } }, response: {}, fieldMap: {}, cache: { ttlSeconds: 60 } }));
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(String(url)); const r = replies(String(url)); return new Response(r.body, { status: r.status ?? 200, headers: { 'Content-Type': 'text/plain' } }); };
+  return { urls, hub: createHub({ suppliersDir: path.join(dir, 's'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env, fetchImpl }) };
+};
+const XML_OK = '<Response><Status>200</Status><Token>session-abc-xyz</Token></Response>';
+
+test('a session token echoed back in a 200 reply is hidden from errors, the console and the activity log', async () => {
+  const { hub } = loginHub({ V1_KEY: 'demo-key-1234' }, (u) => (u.includes('/token') ? { body: XML_OK } : { body: 'Session expired for session-abc-xyz, please log in' }));
+  await assert.rejects(() => hub.refresh('v1'), (e) => !e.message.includes('session-abc-xyz') && e.message.includes('[hidden]'));
+  const t = await hub.testCall('v1');
+  assert.ok(!JSON.stringify(t).includes('session-abc-xyz'), JSON.stringify(t));
+  assert.ok(!JSON.stringify(hub.events()).includes('session-abc-xyz'));
+});
+
+test('a key echoed by the login reply across the 200-character cut is hidden completely', async () => {
+  const key = 'demo-key-ABCDEFGH1234';
+  const { hub } = loginHub({ V1_KEY: key }, () => ({ body: `<Response><Message>${'y'.repeat(192)}${key}</Message><Status>401</Status><Token/></Response>` }));
+  await assert.rejects(() => hub.refresh('v1'), (e) => !e.message.includes('demo-key') && /Login rejected/.test(e.message));
+  assert.ok(!JSON.stringify(hub.events()).includes('demo-key'));
+});
+
+test('a key sent in the URL by a GET login is hidden even when it has ~ . - or spaces and the vendor echoes the URL', async () => {
+  for (const key of ['demo-key~1234', 'demo.key~1234', 'abcd efgh/12345']) {
+    const { hub } = loginHub({ V1_KEY: key }, (u) => ({ status: 404, body: `No HTTP resource was found that matches the request URI '${u}'` }), 'query');
+    const t = await hub.testCall('v1');
+    const text = JSON.stringify(t) + JSON.stringify(hub.events());
+    assert.ok(!text.includes('%7E1234') && !text.includes('key~1234') && !text.includes('abcd+efgh') && !text.includes('abcd%20efgh'), `${key}: ${text}`);
+  }
+});
+
+test('a login field header name may contain an underscore; the https flag ignores scheme case', async () => {
+  const { hub } = loginHub({ V1_KEY: 'demo-key-1234' }, () => ({ body: '[]' }));
+  const cfg = JSON.parse(JSON.stringify(hub.get('v1')));
+  cfg.rest.auth.fields = [{ name: 'X_API_KEY', env: 'V1_KEY' }];
+  hub.update('v1', cfg);
+  assert.equal(hub.get('v1').rest.auth.fields[0].name, 'X_API_KEY');
+  cfg.endpoint = 'HTTPS://v.example/stones'; cfg.rest.auth.url = 'HTTPS://v.example/token';
+  hub.update('v1', cfg);
+  assert.equal(hub.summary(hub.get('v1')).https, true);
+});

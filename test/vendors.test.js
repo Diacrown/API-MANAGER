@@ -272,3 +272,48 @@ test('Bhavna Gems: the access key inside the address is filled in from the crede
     assert.ok(!prev.includes('demo') && prev.includes('********'), prev);
   } finally { srv.close(); }
 });
+
+const toSunDiam = (c, base) => { c.endpoint = `${base}/sd/StockList`; c.rest.auth.url = `${base}/sd/token`; return c; };
+
+test('Sun Diam: form login with a fixed grant_type, Bearer token, dt date; maps Cts / Purity / PacketNo / StnStatus', async () => {
+  const t = await rig('sun-diam', toSunDiam, { SUN_DIAM_USERNAME: FAKE.user, SUN_DIAM_PASSWORD: FAKE.pass });
+  try {
+    assert.deepEqual(t.hub.problems(), []);
+    const r = await t.hub.autoSetup('sun-diam');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal(t.mock.stats.logins, 1);
+    const login = t.mock.stats.bodies.find((b) => b.form);
+    assert.deepEqual(login.form, { username: FAKE.user, password: FAKE.pass, grant_type: 'password' });
+    assert.match(login.contentType, /x-www-form-urlencoded/);
+    const call = t.mock.stats.bodies.find((b) => b.dt);
+    assert.equal(call.dt, '2000-01-01 00:00:00'); assert.equal(call.auth, `Bearer ${FAKE.sessionToken}`);
+    const s = await t.hub.getStock('sun-diam');
+    assert.equal(s.count, 40);
+    const it = s.items[0];
+    assert.equal(it.stockId, 'SD-0'); assert.equal(it.status, 'Available'); assert.equal(it.clarity, 'VVS1'); assert.equal(it.color, 'E'); assert.equal(it.cut, 'EX'); assert.equal(it.shape, 'ROUND');
+    assert.ok(typeof it.carat === 'number' && it.carat > 0);
+    const log = JSON.stringify(t.hub.events());
+    assert.ok(!log.includes(FAKE.sessionToken) && !log.includes(FAKE.pass));
+    const prev = (await t.hub.testCall('sun-diam')).request.preview;
+    assert.ok(!prev.includes(FAKE.pass) && !prev.includes(FAKE.user) && prev.includes('grant_type=password'), prev);
+  } finally { t.close(); }
+});
+
+test('Sun Diam: wrong password shows the vendor\'s message, not the password', async () => {
+  const t = await rig('sun-diam', toSunDiam, { SUN_DIAM_USERNAME: FAKE.user, SUN_DIAM_PASSWORD: 'demo-wrong-pass' });
+  try {
+    const r = await t.hub.autoSetup('sun-diam');
+    assert.equal(r.ok, false);
+    const text = JSON.stringify(r.steps);
+    assert.match(text, /incorrect|400|rejected|login/i);
+    assert.ok(!text.includes('demo-wrong-pass'));
+  } finally { t.close(); }
+});
+
+test('Sun Diam folder loads cleanly, names only username + password, keeps the vendor PDF', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const hub = createHub({ suppliersDir: path.join(ROOT, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  assert.deepEqual(hub.problems(), []);
+  assert.deepEqual(hub.summary(hub.get('sun-diam')).credentials.map((c) => c.env).sort(), ['SUN_DIAM_PASSWORD', 'SUN_DIAM_USERNAME']);
+  assert.ok(fs.existsSync(path.join(ROOT, 'suppliers', 'sun-diam', 'source', 'DTrade_SUN_StockList_API.pdf')));
+});
