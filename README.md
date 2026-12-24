@@ -109,4 +109,4 @@ CLI equivalents still exist: `node src/cli.js list | inspect <id> | fetch <id> [
 * API keys are checked against a SHA-256 hash. An encrypted copy (AES-256-GCM) is also kept so you can click **Show key** later; it asks for your admin password again. The encryption secret is a file beside the key list (`data/api-keys.json.secret`, owner-only, never committed) - anyone who copies the whole `data/` folder could read the keys, so treat backups of it like `.env`. For stronger protection set `KEY_VAULT_SECRET` (any long random text, kept outside `data/`). If you change or lose it, old keys can no longer be shown - create new ones.
 * The console can call any URL you configure for a vendor — keep the admin password private.
 * First-time password setup is accepted only from the same computer (loopback, no proxy headers) and only while no password exists; on a server (`HOST` other than localhost) a password is generated instead.
-* Tests: `npm test` (about 103 tests against mock SOAP and REST vendors).
+* Tests: `npm test` (about 104 tests against mock SOAP and REST vendors).

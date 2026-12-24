@@ -53,6 +53,13 @@ export function startRestMock({ port = 0, rows = 120, pageSize = 50, minInterval
         json(200, { success: true, statusCode: 200, data: { stocks: all, total: all.length } });
       });
     }
+    // --- plain XML file in RapNet layout, no login (all values fake)
+    if (path === '/ms/feed.xml') {
+      const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      const stones = all.slice(0, 25).map((r, i) => `<Diamond><StockNo>MS-${i}</StockNo><Shape>ROUND</Shape><Weight>${r.weight}</Weight><Color>G</Color><Clarity>VS1</Clarity><CutGrade>EX</CutGrade><Polish>EX</Polish><Symmetry>VG</Symmetry><FluorescenceIntensity>NONE</FluorescenceIntensity><Lab>GIA</Lab><CertificateNo>${2000000000 + i}</CertificateNo><Rapprice>6000</Rapprice><RapNetPrice>3900</RapNetPrice><RapNetDiscount>-35</RapNetDiscount><ImageURL>${esc('https://example.invalid/i.jpg?a=1&b=2')}</ImageURL><VideoURL>https://example.invalid/v.html</VideoURL></Diamond>`).join('');
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      return res.end(`<?xml version="1.0" encoding="utf-8"?><DiamondFeed><Diamonds>${stones}</Diamonds></DiamondFeed>`);
+    }
     // --- OAuth-style password grant (form body) -> JSON access_token -> Bearer StockList?dt= (all values fake)
     if (path === '/sd/token' && req.method === 'POST') {
       let b = ''; req.on('data', (c) => (b += c)); return req.on('end', () => {

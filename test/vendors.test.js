@@ -324,7 +324,7 @@ test('every shipped vendor has setup steps (credentials + live are checked autom
   const hub = createHub({ suppliersDir: sup, snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
   for (const v of hub.list()) {
     assert.ok(v.setup.length >= 3, `${v.id} has no setup steps`);
-    assert.ok(v.setup.some((x) => x.check === 'credentials') && v.setup.some((x) => x.check === 'live'), `${v.id} lacks the automatic steps`);
+    assert.ok(v.setup.some((x) => x.check === 'live') && (!hub.summary(hub.get(v.id)).credentials.length || v.setup.some((x) => x.check === 'credentials')), `${v.id} lacks the automatic steps`);
     assert.ok(v.setup.every((x) => x.text.length <= 500));
   }
   const cfg = JSON.parse(JSON.stringify(hub.get('paladiya')));
@@ -335,4 +335,22 @@ test('every shipped vendor has setup steps (credentials + live are checked autom
   assert.throws(() => hub.update('paladiya', { ...cfg, setup: 'nope' }), /list/);
   hub.update('paladiya', { ...cfg, setup: ['Plain text step', { text: 'Auto', check: 'live' }] });
   assert.deepEqual(hub.get('paladiya').setup, [{ text: 'Plain text step' }, { text: 'Auto', check: 'live' }]);
+});
+
+test('M Suresh: a no-login RapNet XML file is downloaded, stones found, RapNetPrice becomes the price', async () => {
+  const t = await rig('m-suresh', (c, base) => { c.endpoint = `${base}/ms/feed.xml`; return c; }, {});
+  try {
+    assert.deepEqual(t.hub.problems(), []);
+    assert.deepEqual(t.hub.summary(t.hub.get('m-suresh')).credentials, []);
+    const r = await t.hub.autoSetup('m-suresh');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    const s = await t.hub.getStock('m-suresh');
+    assert.equal(s.count, 25);
+    const it = s.items[0];
+    assert.equal(it.stockId, 'MS-0'); assert.equal(it.shape, 'ROUND'); assert.equal(it.color, 'G'); assert.equal(it.clarity, 'VS1'); assert.equal(it.cut, 'EX');
+    // XML (like CSV) delivers numbers as text; the hub keeps them as sent unless a markup rewrites the price
+    assert.equal(Number(it.pricePerCarat), 3900); assert.equal(Number(it.rapPrice), 6000); assert.equal(Number(it.discount), -35); assert.equal(it.lab, 'GIA');
+    assert.equal(it.imageUrl, 'https://example.invalid/i.jpg?a=1&b=2'); assert.equal(it.videoUrl, 'https://example.invalid/v.html');
+    assert.ok(Number(it.carat) > 0);
+  } finally { t.close(); }
 });

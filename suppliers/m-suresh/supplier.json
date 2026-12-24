@@ -1,0 +1,33 @@
+{
+  "id": "m-suresh",
+  "name": "M Suresh",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "https://msureshco.com/msuresh_rapnet_feed.xml",
+  "rest": {
+    "method": "GET",
+    "auth": { "type": "none" },
+    "query": [],
+    "headers": [],
+    "body": { "type": "none", "fields": [] },
+    "pagination": { "type": "none" }
+  },
+  "response": { "recordPath": null },
+  "fieldMap": {},
+  "cache": { "ttlSeconds": 1800 },
+  "timeoutSeconds": 180,
+  "setup": [
+    { "text": "Nothing to enter: M Suresh's feed needs no key or login. On the Connection tab, just check the address is https://msureshco.com/msuresh_rapnet_feed.xml." },
+    { "text": "On the Overview tab, click Run auto-setup. It downloads the XML feed, finds the stones and their fields and marks the vendor live.", "check": "live" },
+    { "text": "Open the Field mapping tab. This is a RapNet-standard feed: check that RapNetPrice (net price per carat) is the price, Rapprice is the list price and the discount column is the discount. Save the mapping." },
+    { "text": "Check a few stones on the Data tab: image, 360-degree video and certificate links should open." },
+    { "text": "Ask M Suresh how often the feed is refreshed, so the cache time on the Connection tab matches (it is set to 30 minutes)." },
+    { "text": "When the mapping is final, set a markup on the Pricing page." }
+  ],
+  "notes": [
+    "M Suresh's e-mail describes a live XML feed in the 'RapNet Standard' layout at the address above: stone specifications (shape, color, clarity, cut, polish, symmetry), GIA/IGI report numbers and certificate links, images, 360-degree videos and pricing. No login, key or limit was mentioned.",
+    "The feed address is public: anyone who has the link can read it. Keep it to yourself.",
+    "The exact tag names inside the XML were not supplied. The hub detects the repeating stone element and suggests a mapping; RapNet names such as RapNetPrice (net price per carat) and Rapprice (list price) are recognised.",
+    "Not verified against the live feed: this sandbox cannot reach msureshco.com."
+  ]
+}

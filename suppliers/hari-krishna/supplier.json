@@ -1,0 +1,35 @@
+{
+  "id": "hari-krishna",
+  "name": "Hari Krishna Exports",
+  "status": "paused",
+  "protocol": "rest",
+  "endpoint": "https://hk.co/",
+  "rest": {
+    "method": "GET",
+    "auth": { "type": "none" },
+    "query": [],
+    "headers": [],
+    "body": { "type": "none", "fields": [] },
+    "pagination": { "type": "none" }
+  },
+  "response": { "recordPath": null },
+  "fieldMap": {},
+  "cache": { "ttlSeconds": 900 },
+  "timeoutSeconds": 120,
+  "setup": [
+    { "text": "Fill in your company details and the date on the Website Linking Agreement (source/HK_Website_Linking_Agreement.pdf), sign it and return it to Hari Krishna Exports." },
+    { "text": "Ask Hari Krishna by e-mail for: the link (web address) for their inventory, the API interval time (how often it may be called), and any key or login the link needs. The PDF has none of these." },
+    { "text": "Ask them what the \"login Id and password\" in clause 1 is for before you give them anything." },
+    { "text": "On the Connection tab, replace the temporary address (https://hk.co/ is only their website) with the link they send, and set the authentication type they tell you. If they give an interval, set \"Minimum seconds between requests\"." },
+    { "text": "If the link needs a key or login, enter it on the Credentials tab (ignore this if the link needs none).", "check": "credentials" },
+    { "text": "On the Overview tab, click Run auto-setup. When it succeeds the vendor changes from paused to live.", "check": "live" },
+    { "text": "Open the Field mapping tab and check the fields and the price column. Save the mapping." },
+    { "text": "Clause 4: your listed prices must be at least 5% higher than Hari Krishna's. On the Pricing page make sure this vendor's markup is 5% or more." },
+    { "text": "Clause 10: sharing their inventory with a third party without their written consent lets them end the agreement. Give this vendor's feed only to your own website's API key, not to partners, unless they agree in writing." }
+  ],
+  "notes": [
+    "PLACEHOLDER: the Website Linking Agreement (source/HK_Website_Linking_Agreement.pdf) is a contract, not an API document. It gives no link, login or field list; Hari Krishna e-mails the link after the agreement is in place. The endpoint above is only their website and the vendor is paused until the real link is set.",
+    "Contract points that affect the hub: your prices must be at least 5% above theirs (clause 4); their inventory must not be shared with third parties without written consent (clause 10); they update the link on an 'API interval time' they give you (clause 1); either side can end it on 30 days' written notice.",
+    "The agreement copy in source/ is blank: date, licensee name, address and signatures are not filled in."
+  ]
+}
