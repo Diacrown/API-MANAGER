@@ -334,7 +334,7 @@ async function connectionRest(body, d, id) {
   a.loginPrefix = r.auth?.type === 'login' ? r.auth.prefix ?? 'Bearer ' : 'Bearer '; // kept apart from the other types' prefix, so switching type cannot blank it
   const authBox = h('div');
   const authType = h('select', {}, [['none', 'None'], ['bearer', 'Bearer token'], ['basic', 'Username + password (Basic)'], ['header', 'API key in a header'], ['query', 'API key in the URL'], ['login', 'Log in first, then use the token it returns']].map(([v, l]) => h('option', { value: v, selected: v === a.type }, l)));
-  const loginBody = h('select', { onchange: (e) => (a.bodyType = e.target.value) }, [['json', 'JSON'], ['form', 'Form (urlencoded)']].map(([v, l]) => h('option', { value: v, selected: v === a.bodyType }, l)));
+  const loginBody = h('select', { onchange: (e) => (a.bodyType = e.target.value) }, [['json', 'JSON body (POST)'], ['form', 'Form body (POST)'], ['header', 'Request header (GET)'], ['query', 'URL parameter (GET)']].map(([v, l]) => h('option', { value: v, selected: v === a.bodyType }, l)));
   const paintAuth = () => {
     a.type = authType.value;
     mount(authBox, a.type === 'none' && h('p', { class: 'hint' }, 'No authentication is sent.'),
@@ -345,7 +345,7 @@ async function connectionRest(body, d, id) {
       a.type === 'login' && [
         h('p', { class: 'hint' }, 'The hub first sends your login to the Login URL, reads a token from the reply, and sends that token with every stock request (once per refresh).'),
         field('Login URL', inp(a.url, { placeholder: 'https://vendor.example.com/api/auth/login', oninput: (e) => (a.url = e.target.value.trim()) })),
-        h('div', { class: 'fgrid' }, field('Login body format', loginBody), field('Where the token is in the reply', inp(a.tokenPath, { placeholder: 'data.token', oninput: (e) => (a.tokenPath = e.target.value.trim()) }), 'Dotted path, e.g. data.token'),
+        h('div', { class: 'fgrid' }, field('How the login is sent', loginBody, 'Header / URL parameter: a GET request, e.g. a header named apiKey'), field('Where the token is in the reply', inp(a.tokenPath, { placeholder: 'data.token', oninput: (e) => (a.tokenPath = e.target.value.trim()) }), 'Dotted path, e.g. data.token (or Response.Token for an XML reply)'),
           field('Token header', inp(a.headerName, { oninput: (e) => (a.headerName = e.target.value.trim()) })), field('Token prefix', inp(a.loginPrefix, { oninput: (e) => (a.loginPrefix = e.target.value) }), 'Sent as “Authorization: Bearer <token>”')),
         h('h3', {}, 'Login fields'), h('p', { class: 'hint' }, 'Use dotted names for nested JSON, e.g. data.userName. Mark the username and password as “Secret (.env)”; their values are set on the Credentials tab.'), refList(a.fields, { addLabel: '＋ Add login field' }),
         field('Fixed JSON merged into the login body (optional)', h('textarea', { rows: 3, placeholder: '{"data":{}}', oninput: (e) => (a.template = e.target.value) }, a.template))]);

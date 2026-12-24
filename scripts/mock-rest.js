@@ -53,6 +53,19 @@ export function startRestMock({ port = 0, rows = 120, pageSize = 50, minInterval
         json(200, { success: true, statusCode: 200, data: { stocks: all, total: all.length } });
       });
     }
+    // --- vendor that swaps an API key (request header) for a token (XML reply), then lists stones as a JSON array (all values fake)
+    if (path === '/pb/token') {
+      stats.logins++;
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      return res.end(req.headers.apikey === FAKE.apiKey
+        ? `<Response><Message/><Status>200</Status><Token>${FAKE.sessionToken}</Token></Response>`
+        : '<Response><Message>Invalid API key</Message><Status>401</Status><Token/></Response>');
+    }
+    if (path === '/pb/stones') {
+      stats.bodies.push({ tokenHeader: req.headers.token });
+      if (req.headers.token !== FAKE.sessionToken) return json(401, { Message: 'Authorization has been denied' });
+      return json(200, all.slice(0, 30).map((r, i) => ({ 'Stock #': `PB-${i}`, Availability: 'G', Shape: 'ROUND', Weight: r.weight, Color: 'M', Clarity: 'VVS1', 'Cut Grade': 'VG', 'Fluorescence Intensity': 'NON', Rapprice: 3500, RapNetPrice: 2012.5, 'Rapnet Discount %': 42.5, 'Depth %': 64.9, 'Table %': 58, 'Crown Height': 16.5, 'Laser Inscription': 'GIA 1', 'Member Comments': 'NO BGM', Country: 'INDIA', City: 'MUMBAI', 'Diamond Image': 'https://example.invalid/i.jpg', 'Diamond Video': 'https://example.invalid/v.html', Length: 6.02, Width: 5.92, Height: 3.88 })));
+    }
     // --- vendor with the login inside the URL path and a "one request per interval" rule
     const inv = path.match(/^\/cp\/(GetInventory|DownloadInventoryFile)\/([^/]+)\/([^/]+)$/);
     if (inv) {

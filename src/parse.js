@@ -9,6 +9,8 @@ export class PayloadError extends Error {
 }
 
 const xml = new XMLParser({ removeNSPrefix: true, ignoreAttributes: false, attributeNamePrefix: '', parseTagValue: false });
+/** XML text -> plain object (used to read a token out of an XML login reply). */
+export const parseXmlText = (text) => xml.parse(text);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** Follow a path like "data.items", "@odata.nextLink" (keys that contain dots) or "links[0].next". */
 export function dig(o, path) {

@@ -180,9 +180,9 @@ export function createHub({
         let u; try { u = new URL(a.url); } catch { bad('Login URL is not a valid URL'); }
         if (!/^https?:$/.test(u.protocol)) bad('Login URL must be http or https');
         out.url = String(a.url).trim();
-        out.bodyType = a.bodyType === 'form' ? 'form' : 'json';
+        out.bodyType = ['form', 'header', 'query'].includes(a.bodyType) ? a.bodyType : 'json'; // header / query = a GET login with the key in a request header or the URL
         if (!Array.isArray(a.fields) || !a.fields.length || a.fields.length > 6) bad('Login needs 1-6 fields (for example userName and password)');
-        out.fields = a.fields.map((x, i) => { const c = cleanRef(x, { label: `login field #${i + 1}` }); safeName(c.name, `login field #${i + 1}`); return c; });
+        out.fields = a.fields.map((x, i) => { const c = cleanRef(x, { label: `login field #${i + 1}` }); safeName(c.name, `login field #${i + 1}`); if (out.bodyType === 'header') headerName(c.name, `login field #${i + 1}`); return c; });
         const tpl = a.template !== undefined ? cleanTemplate(a.template, 'Login') : (base.auth?.type === 'login' ? base.auth.template : undefined);
         if (tpl) out.template = tpl;
         const tp = typeof a.tokenPath === 'string' ? a.tokenPath.trim() : '';

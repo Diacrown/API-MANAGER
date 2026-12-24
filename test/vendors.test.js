@@ -169,3 +169,106 @@ test('mapping: real field names from the three supplier documents', () => {
   // a vendor with both a list "Rate" and a "NetRate": the net one becomes the price
   assert.deepEqual(Object.entries(suggestMapping(['Rate', 'NET_RATE', 'NET_VALUE', 'DISC_PER'])).sort(), [['DISC_PER', 'discount'], ['NET_RATE', 'pricePerCarat'], ['NET_VALUE', 'totalPrice']]);
 });
+
+const toPaladiya = (c, base) => { c.endpoint = `${base}/pb/stones`; c.rest.auth.url = `${base}/pb/token`; return c; };
+
+test('Paladiya: key in a request header -> XML token -> token header -> JSON list; maps RapNetPrice to the price', async () => {
+  const t = await rig('paladiya', toPaladiya, { PALADIYA_API_KEY: FAKE.apiKey });
+  try {
+    assert.deepEqual(t.hub.problems(), []);
+    const r = await t.hub.autoSetup('paladiya');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal(t.mock.stats.logins, 1);
+    assert.equal(t.mock.stats.bodies[0].tokenHeader, FAKE.sessionToken, 'the token is sent as-is in the "token" header (no Bearer prefix)');
+    const s = await t.hub.getStock('paladiya');
+    assert.equal(s.count, 30);
+    const it = s.items[0];
+    assert.equal(it.pricePerCarat, 2012.5); assert.equal(it.discount, 42.5); assert.equal(it.rapPrice, 3500);
+    assert.equal(it.stockId, 'PB-0'); assert.equal(it.depthPct, 64.9); assert.equal(it.tablePct, 58); assert.equal(it.depth, 3.88);
+    assert.equal(it.imageUrl, 'https://example.invalid/i.jpg'); assert.equal(it.videoUrl, 'https://example.invalid/v.html'); assert.equal(it.inscription, 'GIA 1');
+    const log = JSON.stringify(t.hub.events());
+    assert.ok(!log.includes(FAKE.apiKey) && !log.includes(FAKE.sessionToken));
+    const prev = (await t.hub.testCall('paladiya')).request.preview;
+    assert.match(prev, /apiKey: \*{8}/); assert.match(prev, /token: \*{8}/); assert.ok(!prev.includes(FAKE.apiKey));
+  } finally { t.close(); }
+});
+
+test('Paladiya: a rejected key shows the vendor\'s message from the XML reply', async () => {
+  const t = await rig('paladiya', toPaladiya, { PALADIYA_API_KEY: 'demo-wrong-key' });
+  try {
+    const r = await t.hub.autoSetup('paladiya');
+    assert.equal(r.ok, false);
+    assert.match(JSON.stringify(r.steps), /Login rejected: Invalid API key/);
+  } finally { t.close(); }
+});
+
+test('Paladiya folder loads cleanly with the right credential and warns about plain http', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const hub = createHub({ suppliersDir: path.join(ROOT, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  assert.deepEqual(hub.problems(), []);
+  const s = hub.summary(hub.get('paladiya'));
+  assert.deepEqual(s.credentials.map((c) => c.env), ['PALADIYA_API_KEY']); assert.equal(s.https, false);
+  assert.ok(fs.existsSync(path.join(ROOT, 'suppliers', 'paladiya', 'API.md')));
+});
+
+test('Shree Krishna: SOAP call with only the Token; the JSON text inside the result element is parsed', async () => {
+  const http = await import('node:http');
+  const seen = [];
+  const rowsJson = JSON.stringify(Array.from({ length: 12 }, (_, i) => ({ StockNo: `SK${i}`, Shape: 'RD', Carat: 1 + i / 10, Color: 'F', Clarity: 'VS1', NetRate: 900 + i })));
+  const srv = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
+      seen.push({ action: req.headers.soapaction, body: b });
+      const ok = b.includes('<Token>demo-token</Token>');
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8' });
+      const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      res.end(`<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetSearchDiamondWithoutPrameters_JSONResponse xmlns="http://www.axoneinfotech.com/"><GetSearchDiamondWithoutPrameters_JSONResult>${esc(ok ? rowsJson : '[]')}</GetSearchDiamondWithoutPrameters_JSONResult></GetSearchDiamondWithoutPrameters_JSONResponse></soap:Body></soap:Envelope>`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+    const cfg = shipped('shree-krishna'); cfg.endpoint = `${base}/ws.asmx`; delete cfg.wsdl;
+    fs.mkdirSync(path.join(dir, 'suppliers', 'shree-krishna'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'suppliers', 'shree-krishna', 'supplier.json'), JSON.stringify(cfg));
+    const hub = createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: { SHREE_KRISHNA_TOKEN: 'demo-token' } });
+    const r = await hub.autoSetup('shree-krishna');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal(seen[0].action.replace(/"/g, ''), 'http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_JSON');
+    assert.match(seen[0].body, /<GetSearchDiamondWithoutPrameters_JSON xmlns="http:\/\/www\.axoneinfotech\.com\/"><Token>demo-token<\/Token>/);
+    const s = await hub.getStock('shree-krishna');
+    assert.equal(s.count, 12); assert.equal(s.items[0].pricePerCarat, 900); assert.equal(s.items[0].stockId, 'SK0');
+    assert.ok(!JSON.stringify(hub.events()).includes('demo-token'));
+  } finally { srv.close(); }
+});
+
+test('Shree Krishna folder loads cleanly, names only the token, keeps the vendor documents', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const hub = createHub({ suppliersDir: path.join(ROOT, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  assert.deepEqual(hub.problems(), []);
+  assert.deepEqual(hub.summary(hub.get('shree-krishna')).credentials.map((c) => c.env), ['SHREE_KRISHNA_TOKEN']);
+  for (const f of ['SKE_Stock_API_Help.pdf', 'webservice.wsdl.xml']) assert.ok(fs.existsSync(path.join(ROOT, 'suppliers', 'shree-krishna', 'source', f)));
+});
+
+test('Bhavna Gems: the access key inside the address is filled in from the credential, URL-encoded, and kept out of logs', async () => {
+  const http = await import('node:http');
+  const seen = [];
+  const srv = http.createServer((req, res) => { seen.push(req.url); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ status: 'ok', data: Array.from({ length: 5 }, (_, i) => ({ stock_id: `B${i}`, carat: 1, rate: 500 })) })); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+    const cfg = shipped('bhavna-gems'); cfg.endpoint = `http://127.0.0.1:${srv.address().port}/api/v1/getstone/{key}`;
+    fs.mkdirSync(path.join(dir, 'suppliers', 'bhavna-gems'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'suppliers', 'bhavna-gems', 'supplier.json'), JSON.stringify(cfg));
+    const hub = createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: { BHAVNA_GEMS_KEY: 'demo/key 1&x' } });
+    assert.deepEqual(hub.problems(), []);
+    assert.deepEqual(hub.summary(hub.get('bhavna-gems')).credentials.map((c) => c.env), ['BHAVNA_GEMS_KEY']);
+    const r = await hub.autoSetup('bhavna-gems');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    assert.equal(seen[0], '/api/v1/getstone/demo%2Fkey%201%26x');
+    assert.equal((await hub.getStock('bhavna-gems')).count, 5);
+    assert.ok(!JSON.stringify(hub.events()).includes('demo/key'));
+    const prev = (await hub.testCall('bhavna-gems')).request.preview;
+    assert.ok(!prev.includes('demo') && prev.includes('********'), prev);
+  } finally { srv.close(); }
+});

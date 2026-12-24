@@ -1,5 +1,5 @@
 // REST / plain-HTTP adapter: builds the request (auth, query, headers, body), follows pagination, parses each page.
-import { parsePayload, PayloadError, dig } from './parse.js';
+import { parsePayload, PayloadError, dig, parseXmlText } from './parse.js';
 
 export class RestError extends Error {
   constructor(message, extra = {}) {
@@ -94,9 +94,15 @@ export function buildRequest(s, valueFor, { mask = false, page, token } = {}) {
 export function buildLoginRequest(s, valueFor, { mask = false } = {}) {
   const a = s.rest.auth;
   const val = (ref) => (mask && ref?.env ? MASK : valueFor(ref) ?? '');
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json, application/xml;q=0.9, */*;q=0.5' };
   let body;
-  if ((a.bodyType ?? 'json') === 'json') { body = JSON.stringify(jsonObject(a.template, a.fields, val)); headers['Content-Type'] = 'application/json'; }
+  const kind = a.bodyType ?? 'json';
+  if (kind === 'header' || kind === 'query') { // GET login: the key travels in a request header (or the URL) instead of a body
+    const url = new URL(a.url);
+    for (const f of a.fields ?? []) { if (kind === 'header') headers[f.name] = val(f); else url.searchParams.set(f.name, val(f)); }
+    return { url: url.toString(), method: 'GET', headers, body: undefined };
+  }
+  if (kind === 'json') { body = JSON.stringify(jsonObject(a.template, a.fields, val)); headers['Content-Type'] = 'application/json'; }
   else { body = new URLSearchParams(Object.fromEntries((a.fields ?? []).map((f) => [f.name, val(f)]))).toString(); headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
   return { url: a.url, method: 'POST', headers, body };
 }
@@ -105,7 +111,13 @@ async function login(s, valueFor, { fetchImpl, timeoutMs, redact }) {
   const a = s.rest.auth, tokenPath = a.tokenPath ?? 'data.token';
   const res = await send(buildLoginRequest(s, valueFor), { fetchImpl, timeoutMs, redact });
   let json;
-  try { json = JSON.parse(res.text); } catch { throw new RestError('The login address did not answer with JSON - check the login URL.'); }
+  if (res.text.trimStart().startsWith('<')) { // XML reply, e.g. <Response><Status>200</Status><Token>...</Token></Response>
+    try { json = parseXmlText(res.text); } catch { throw new RestError('The login address answered with XML that could not be read.'); }
+    const r = json?.Response ?? json?.response;
+    if (r && typeof r === 'object' && r.Status !== undefined && String(r.Status) !== '200') throw new RestError(`Login rejected: ${String(r.Message || `status ${r.Status}`).slice(0, 200)}`);
+  } else {
+    try { json = JSON.parse(res.text); } catch { throw new RestError('The login address did not answer with JSON or XML - check the login URL.'); }
+  }
   if (json && typeof json === 'object' && (json.success === false || (json.error && !json.success))) throw new RestError(`Login rejected: ${String(json.message ?? json.error ?? 'no reason given').slice(0, 200)}`);
   const t = dig(json, tokenPath);
   if ((typeof t !== 'string' && typeof t !== 'number') || t === '') throw new RestError(`Login answered, but no token was found at "${tokenPath}". The reply has: ${Object.keys(json && typeof json === 'object' ? json : {}).slice(0, 8).join(', ') || 'nothing'}.`);

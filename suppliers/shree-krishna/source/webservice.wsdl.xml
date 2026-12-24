@@ -1,0 +1,752 @@
+<?xml version="1.0" encoding="utf-8"?>
+<wsdl:definitions xmlns:tm="http://microsoft.com/wsdl/mime/textMatching/" xmlns:soapenc="http://schemas.xmlsoap.org/soap/encoding/" xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/" xmlns:tns="http://www.axoneinfotech.com/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:http="http://schemas.xmlsoap.org/wsdl/http/" targetNamespace="http://www.axoneinfotech.com/" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">
+  <wsdl:types>
+    <s:schema elementFormDefault="qualified" targetNamespace="http://www.axoneinfotech.com/">
+      <s:element name="GetSearchDiamond_JSON">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Shape" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Color" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Clarity" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Cut" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Polish" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Symm" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Flour" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Lab" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamond_JSONResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamond_JSONResult" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamond_XML">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Shape" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Color" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Clarity" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Cut" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Polish" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Symm" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Flour" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Lab" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamond_XMLResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamond_XMLResult">
+              <s:complexType mixed="true">
+                <s:sequence>
+                  <s:any />
+                </s:sequence>
+              </s:complexType>
+            </s:element>
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamond_Dataset">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Shape" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Color" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Clarity" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Cut" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Polish" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Symm" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Flour" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Lab" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToSize" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToLength" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToWidth" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToHeight" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToTablePer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="FromDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="ToDepthPer" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamond_DatasetResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamond_DatasetResult">
+              <s:complexType>
+                <s:sequence>
+                  <s:element ref="s:schema" />
+                  <s:any />
+                </s:sequence>
+              </s:complexType>
+            </s:element>
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_JSON">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_JSONResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamondWithoutPrameters_JSONResult" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_XML">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_XMLResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamondWithoutPrameters_XMLResult">
+              <s:complexType mixed="true">
+                <s:sequence>
+                  <s:any />
+                </s:sequence>
+              </s:complexType>
+            </s:element>
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_Dataset">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetSearchDiamondWithoutPrameters_DatasetResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetSearchDiamondWithoutPrameters_DatasetResult">
+              <s:complexType>
+                <s:sequence>
+                  <s:element ref="s:schema" />
+                  <s:any />
+                </s:sequence>
+              </s:complexType>
+            </s:element>
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="string" nillable="true" type="s:string" />
+      <s:element name="DataSet" nillable="true">
+        <s:complexType>
+          <s:sequence>
+            <s:element ref="s:schema" />
+            <s:any />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+    </s:schema>
+  </wsdl:types>
+  <wsdl:message name="GetSearchDiamond_JSONSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_JSON" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_JSONSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_JSONResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_XML" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_XMLResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_Dataset" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamond_DatasetResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_JSON" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_JSONResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_XML" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_XMLResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetSoapIn">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_Dataset" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetSoapOut">
+    <wsdl:part name="parameters" element="tns:GetSearchDiamondWithoutPrameters_DatasetResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_JSONHttpGetIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_JSONHttpGetOut">
+    <wsdl:part name="Body" element="tns:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLHttpGetIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLHttpGetOut">
+    <wsdl:part name="Body" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetHttpGetIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetHttpGetOut">
+    <wsdl:part name="Body" element="tns:DataSet" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONHttpGetIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONHttpGetOut">
+    <wsdl:part name="Body" element="tns:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLHttpGetIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLHttpGetOut">
+    <wsdl:part name="Body" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetHttpGetIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetHttpGetOut">
+    <wsdl:part name="Body" element="tns:DataSet" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_JSONHttpPostIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_JSONHttpPostOut">
+    <wsdl:part name="Body" element="tns:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLHttpPostIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_XMLHttpPostOut">
+    <wsdl:part name="Body" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetHttpPostIn">
+    <wsdl:part name="Shape" type="s:string" />
+    <wsdl:part name="Color" type="s:string" />
+    <wsdl:part name="Clarity" type="s:string" />
+    <wsdl:part name="Cut" type="s:string" />
+    <wsdl:part name="Polish" type="s:string" />
+    <wsdl:part name="Symm" type="s:string" />
+    <wsdl:part name="Flour" type="s:string" />
+    <wsdl:part name="Lab" type="s:string" />
+    <wsdl:part name="FromSize" type="s:string" />
+    <wsdl:part name="ToSize" type="s:string" />
+    <wsdl:part name="FromLength" type="s:string" />
+    <wsdl:part name="ToLength" type="s:string" />
+    <wsdl:part name="FromWidth" type="s:string" />
+    <wsdl:part name="ToWidth" type="s:string" />
+    <wsdl:part name="FromHeight" type="s:string" />
+    <wsdl:part name="ToHeight" type="s:string" />
+    <wsdl:part name="FromTablePer" type="s:string" />
+    <wsdl:part name="ToTablePer" type="s:string" />
+    <wsdl:part name="FromDepthPer" type="s:string" />
+    <wsdl:part name="ToDepthPer" type="s:string" />
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamond_DatasetHttpPostOut">
+    <wsdl:part name="Body" element="tns:DataSet" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONHttpPostIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_JSONHttpPostOut">
+    <wsdl:part name="Body" element="tns:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLHttpPostIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_XMLHttpPostOut">
+    <wsdl:part name="Body" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetHttpPostIn">
+    <wsdl:part name="Token" type="s:string" />
+  </wsdl:message>
+  <wsdl:message name="GetSearchDiamondWithoutPrameters_DatasetHttpPostOut">
+    <wsdl:part name="Body" element="tns:DataSet" />
+  </wsdl:message>
+  <wsdl:portType name="WebServiceSoap">
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_JSONSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamond_JSONSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_XMLSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamond_XMLSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_DatasetSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamond_DatasetSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_JSONSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_JSONSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_XMLSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_XMLSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_DatasetSoapIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_DatasetSoapOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:portType name="WebServiceHttpGet">
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_JSONHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamond_JSONHttpGetOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_XMLHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamond_XMLHttpGetOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_DatasetHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamond_DatasetHttpGetOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_JSONHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_JSONHttpGetOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_XMLHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_XMLHttpGetOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_DatasetHttpGetIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_DatasetHttpGetOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:portType name="WebServiceHttpPost">
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_JSONHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamond_JSONHttpPostOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_XMLHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamond_XMLHttpPostOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Diamond </wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamond_DatasetHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamond_DatasetHttpPostOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">JSON Response Search Diamond Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_JSONHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_JSONHttpPostOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">XML Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_XMLHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_XMLHttpPostOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Dataset Response Search Without Prameters</wsdl:documentation>
+      <wsdl:input message="tns:GetSearchDiamondWithoutPrameters_DatasetHttpPostIn" />
+      <wsdl:output message="tns:GetSearchDiamondWithoutPrameters_DatasetHttpPostOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="WebServiceSoap" type="tns:WebServiceSoap">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_JSON" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_XML" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_Dataset" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_JSON" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_XML" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <soap:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_Dataset" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="WebServiceSoap12" type="tns:WebServiceSoap">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_JSON" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_XML" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamond_Dataset" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_JSON" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_XML" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <soap12:operation soapAction="http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_Dataset" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="WebServiceHttpGet" type="tns:WebServiceHttpGet">
+    <http:binding verb="GET" />
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <http:operation location="/GetSearchDiamond_JSON" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <http:operation location="/GetSearchDiamond_XML" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:content part="Body" type="text/xml" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <http:operation location="/GetSearchDiamond_Dataset" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_JSON" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_XML" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:content part="Body" type="text/xml" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_Dataset" />
+      <wsdl:input>
+        <http:urlEncoded />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="WebServiceHttpPost" type="tns:WebServiceHttpPost">
+    <http:binding verb="POST" />
+    <wsdl:operation name="GetSearchDiamond_JSON">
+      <http:operation location="/GetSearchDiamond_JSON" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_XML">
+      <http:operation location="/GetSearchDiamond_XML" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:content part="Body" type="text/xml" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamond_Dataset">
+      <http:operation location="/GetSearchDiamond_Dataset" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_JSON">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_JSON" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_XML">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_XML" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:content part="Body" type="text/xml" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetSearchDiamondWithoutPrameters_Dataset">
+      <http:operation location="/GetSearchDiamondWithoutPrameters_Dataset" />
+      <wsdl:input>
+        <mime:content type="application/x-www-form-urlencoded" />
+      </wsdl:input>
+      <wsdl:output>
+        <mime:mimeXml part="Body" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="WebService">
+    <wsdl:port name="WebServiceSoap" binding="tns:WebServiceSoap">
+      <soap:address location="https://skrishna.co/SkeApiWebservice/webservice.asmx" />
+    </wsdl:port>
+    <wsdl:port name="WebServiceSoap12" binding="tns:WebServiceSoap12">
+      <soap12:address location="https://skrishna.co/SkeApiWebservice/webservice.asmx" />
+    </wsdl:port>
+    <wsdl:port name="WebServiceHttpGet" binding="tns:WebServiceHttpGet">
+      <http:address location="https://skrishna.co/SkeApiWebservice/webservice.asmx" />
+    </wsdl:port>
+    <wsdl:port name="WebServiceHttpPost" binding="tns:WebServiceHttpPost">
+      <http:address location="https://skrishna.co/SkeApiWebservice/webservice.asmx" />
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>
