@@ -317,3 +317,22 @@ test('Sun Diam folder loads cleanly, names only username + password, keeps the v
   assert.deepEqual(hub.summary(hub.get('sun-diam')).credentials.map((c) => c.env).sort(), ['SUN_DIAM_PASSWORD', 'SUN_DIAM_USERNAME']);
   assert.ok(fs.existsSync(path.join(ROOT, 'suppliers', 'sun-diam', 'source', 'DTrade_SUN_StockList_API.pdf')));
 });
+
+test('every shipped vendor has setup steps (credentials + live are checked automatically); edits keep them and bad steps are refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const sup = path.join(dir, 'suppliers'); fs.cpSync(path.join(ROOT, 'suppliers'), sup, { recursive: true });
+  const hub = createHub({ suppliersDir: sup, snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+  for (const v of hub.list()) {
+    assert.ok(v.setup.length >= 3, `${v.id} has no setup steps`);
+    assert.ok(v.setup.some((x) => x.check === 'credentials') && v.setup.some((x) => x.check === 'live'), `${v.id} lacks the automatic steps`);
+    assert.ok(v.setup.every((x) => x.text.length <= 500));
+  }
+  const cfg = JSON.parse(JSON.stringify(hub.get('paladiya')));
+  hub.update('paladiya', { ...cfg, name: 'Paladiya Renamed' });
+  assert.equal(hub.get('paladiya').setup.length, cfg.setup.length, 'a normal edit must not drop the steps');
+  assert.throws(() => hub.update('paladiya', { ...cfg, setup: [{ text: 'x', check: 'bogus' }] }), /check must be/);
+  assert.throws(() => hub.update('paladiya', { ...cfg, setup: [{ text: '' }] }), /needs text/);
+  assert.throws(() => hub.update('paladiya', { ...cfg, setup: 'nope' }), /list/);
+  hub.update('paladiya', { ...cfg, setup: ['Plain text step', { text: 'Auto', check: 'live' }] });
+  assert.deepEqual(hub.get('paladiya').setup, [{ text: 'Plain text step' }, { text: 'Auto', check: 'live' }]);
+});

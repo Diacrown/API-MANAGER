@@ -6,19 +6,55 @@
   "endpoint": "http://bhv.unicron.in/api/v1/getstone/{key}",
   "rest": {
     "method": "GET",
-    "auth": { "type": "none" },
+    "auth": {
+      "type": "none"
+    },
     "pathParams": [
-      { "name": "key", "env": "BHAVNA_GEMS_KEY" }
+      {
+        "name": "key",
+        "env": "BHAVNA_GEMS_KEY"
+      }
     ],
     "query": [],
     "headers": [],
-    "body": { "type": "none", "fields": [] },
-    "pagination": { "type": "none" }
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
   },
-  "response": { "recordPath": null },
+  "response": {
+    "recordPath": null
+  },
   "fieldMap": {},
-  "cache": { "ttlSeconds": 900 },
+  "cache": {
+    "ttlSeconds": 900
+  },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter the access key that ends your Bhavna address (BHAVNA_GEMS_KEY).",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. There is no vendor document, so it detects the format and fields itself.",
+      "check": "live"
+    },
+    {
+      "text": "If only part of the stock arrives, open the Connection tab and check Pagination."
+    },
+    {
+      "text": "Open the Field mapping tab and check the price column (net or list). Save the mapping."
+    },
+    {
+      "text": "Ask Bhavna for an https address and whether they limit how often the address may be called."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
   "notes": [
     "The address ends with an access key (…/api/v1/getstone/<key>). The hub keeps the key out of this file: it is filled in from BHAVNA_GEMS_KEY (set it on the Credentials tab) and replaces {key} in the endpoint.",
     "The address is plain http, so the key travels unencrypted. Ask the vendor whether an https address exists.",

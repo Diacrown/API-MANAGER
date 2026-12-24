@@ -127,7 +127,7 @@ export function createHub({
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
       https: /^https:/i.test(s.endpoint) && (s.rest?.auth?.type !== 'login' || /^https:/i.test(String(s.rest.auth.url))), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
-      credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s),
+      credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s), setup: s.setup ?? [],
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };
   };
@@ -293,6 +293,15 @@ export function createHub({
         if (to !== from) fm[from] = to;
       }
       o.fieldMap = fm;
+    }
+    if (cfg.setup !== undefined) { // the vendor's step-by-step setup checklist shown in the console (plain text only, never credentials)
+      if (!Array.isArray(cfg.setup) || cfg.setup.length > 15) bad('"setup" must be a list of at most 15 steps');
+      o.setup = cfg.setup.map((x, i) => {
+        const step = typeof x === 'string' ? { text: x } : x;
+        if (!step || typeof step.text !== 'string' || !step.text.trim() || step.text.length > 500) bad(`Setup step #${i + 1} needs text of up to 500 characters`);
+        if (step.check !== undefined && !['credentials', 'live'].includes(step.check)) bad(`Setup step #${i + 1}: check must be "credentials" or "live"`);
+        return step.check ? { text: step.text.trim(), check: step.check } : { text: step.text.trim() };
+      });
     }
     if (cfg.notes !== undefined) { if (!Array.isArray(cfg.notes) || cfg.notes.some((n) => typeof n !== 'string')) bad('"notes" must be a list of text'); o.notes = cfg.notes.slice(0, 30); }
     return o;

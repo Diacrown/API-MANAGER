@@ -10,20 +10,56 @@
       "type": "login",
       "url": "http://PB.prolanceit.in/api/user/token",
       "bodyType": "header",
-      "fields": [{ "name": "apiKey", "env": "PALADIYA_API_KEY" }],
+      "fields": [
+        {
+          "name": "apiKey",
+          "env": "PALADIYA_API_KEY"
+        }
+      ],
       "tokenPath": "Response.Token",
       "headerName": "token",
       "prefix": ""
     },
     "query": [],
     "headers": [],
-    "body": { "type": "none", "fields": [] },
-    "pagination": { "type": "none" }
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
   },
-  "response": { "recordPath": null },
+  "response": {
+    "recordPath": null
+  },
   "fieldMap": {},
-  "cache": { "ttlSeconds": 900 },
+  "cache": {
+    "ttlSeconds": 900
+  },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Get your own API key from Paladiya. The key in their PDF is only a sample and will not work."
+    },
+    {
+      "text": "Open the Credentials tab and enter the key (PALADIYA_API_KEY).",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. The hub swaps the key for a 24-hour token by itself on every refresh.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and confirm RapNetPrice is the price per carat and Rapnet Discount % is the discount. Save the mapping."
+    },
+    {
+      "text": "Ask Paladiya for an https address (their address is plain http, so the key travels unencrypted)."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page. It applies to the price per carat."
+    }
+  ],
   "notes": [
     "Two steps: the hub sends your API key in a request header named apiKey to /api/user/token (the reply is XML: <Response><Status>200</Status><Token>...</Token></Response>), then sends the token it got back in a header named token to /api/stones. The token lasts 24 hours; the hub logs in again on every refresh.",
     "The address is plain http (the vendor's documentation gives no https address), so the API key and token travel unencrypted. Ask the vendor whether https is available and change the two URLs if it is.",

@@ -6,21 +6,56 @@
   "endpoint": "https://channelpartnerapi.azurewebsites.net/api/ChannelPartner/GetInventory/{username}/{password}",
   "rest": {
     "method": "GET",
-    "auth": { "type": "none" },
+    "auth": {
+      "type": "none"
+    },
     "pathParams": [
-      { "name": "username", "env": "GLOW_STAR_USERNAME" },
-      { "name": "password", "env": "GLOW_STAR_PASSWORD" }
+      {
+        "name": "username",
+        "env": "GLOW_STAR_USERNAME"
+      },
+      {
+        "name": "password",
+        "env": "GLOW_STAR_PASSWORD"
+      }
     ],
     "query": [],
     "headers": [],
-    "body": { "type": "none", "fields": [] },
-    "pagination": { "type": "none" }
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
   },
-  "rateLimit": { "minIntervalSeconds": 300 },
-  "response": { "recordPath": null },
+  "rateLimit": {
+    "minIntervalSeconds": 300
+  },
+  "response": {
+    "recordPath": null
+  },
   "fieldMap": {},
-  "cache": { "ttlSeconds": 1800 },
+  "cache": {
+    "ttlSeconds": 1800
+  },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter your Glow Star username and password.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup ONCE, then wait. Glow Star allows only one request every 5 minutes; the hub enforces this and keeps the last answer saved.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and check the fields and the price column. Save the mapping."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
   "notes": [
     "The login travels inside the URL path ({username}/{password}); the hub fills them from GLOW_STAR_USERNAME / GLOW_STAR_PASSWORD and URL-encodes them.",
     "The supplier allows ONE request every five minutes. The hub enforces this (rateLimit.minIntervalSeconds = 300): extra refresh clicks are refused and the cached list is served instead. Cache lifetime is 30 minutes.",

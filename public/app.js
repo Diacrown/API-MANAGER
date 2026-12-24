@@ -160,6 +160,39 @@ async function render() {
   } catch (e) { mount(view, h('div', { class: 'banner bad' }, e.message)); }
 }
 
+// ---------- setup checklists ----------
+const DEFAULT_SETUP = [
+  { text: 'Open the Credentials tab and enter this vendor\'s login or key.', check: 'credentials' },
+  { text: 'On the Overview tab, click Run auto-setup. It tests the connection, reads the stock and marks the vendor live.', check: 'live' },
+  { text: 'Open the Field mapping tab, check the fields and choose the price column. Save the mapping.' },
+  { text: 'Set a markup on the Pricing page when the mapping is final.' }];
+const manualKey = (id) => `dc_setup_${id}`;
+const manualDone = (id) => { try { return new Set(JSON.parse(localStorage.getItem(manualKey(id)) || '[]')); } catch { return new Set(); } };
+const saveManual = (id, set) => { try { localStorage.setItem(manualKey(id), JSON.stringify([...set])); } catch { /* private mode: ticks just are not remembered */ } };
+/** The vendor's setup steps with "done" worked out: credentials and live are checked automatically, the rest are ticked by hand (remembered in this browser). */
+function setupState(v) {
+  const man = manualDone(v.id);
+  return (v.setup?.length ? v.setup : DEFAULT_SETUP).map((st, i) => ({ ...st, i, done: st.check === 'credentials' ? v.credentials.filter((c) => c.primary).every((c) => c.set) : st.check === 'live' ? v.status === 'live' : man.has(i) }));
+}
+function setupList(v, repaint) {
+  return h('ol', { class: 'steps setup' }, setupState(v).map((st) => h('li', { class: st.done ? 'done' : '' },
+    st.check ? h('span', { class: `ic ${st.done ? 'ok' : 'todo'}` }, st.done ? '✓' : st.i + 1)
+      : h('input', { type: 'checkbox', class: 'tick', checked: st.done, 'aria-label': `Mark step ${st.i + 1} done`, onchange: (e) => { const m = manualDone(v.id); if (e.target.checked) m.add(st.i); else m.delete(st.i); saveManual(v.id, m); repaint(); } }),
+    h('div', {}, h('span', {}, st.text), st.check && h('span', { class: 'hint' }, st.done ? ' (done automatically)' : ' (ticks itself when done)')))));
+}
+function setupSummary(v) { const s = setupState(v); const done = s.filter((x) => x.done).length; const next = s.find((x) => !x.done); return { done, total: s.length, next }; }
+function setupCard(v) {
+  const box = h('div');
+  const repaint = () => {
+    const { done, total, next } = setupSummary(v);
+    mount(box, h('details', { class: 'card setupcard', ...(done < total ? { open: '' } : {}) },
+      h('summary', {}, h('h2', {}, 'Setup steps'), h('span', { class: `badge ${done === total ? 'ok' : 'warn'}` }, `${done} of ${total} done`), next && h('span', { class: 'hint' }, ` Next: ${next.text.slice(0, 90)}${next.text.length > 90 ? '…' : ''}`)),
+      setupList(v, repaint)));
+  };
+  repaint();
+  return { el: box, repaint };
+}
+
 // ---------- dashboard ----------
 async function homePage(view) {
   const keys = await api('GET', '/keys');
@@ -172,6 +205,14 @@ async function homePage(view) {
       stat('Items cached', state.vendors.reduce((n, v) => n + (v.lastFetch?.count ?? 0), 0).toLocaleString(), 'across all vendors')),
     state.problems?.length > 0 && h('div', { class: 'banner bad' }, h('strong', {}, 'Some vendor files are broken and were skipped: '), state.problems.map((x) => h('div', { class: 'mono' }, x.error))),
     !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet — the public feed links return 401 until you ', h('a', { href: '#/keys' }, 'create a key'), '.'),
+    state.vendors.length > 0 && h('div', { class: 'card' }, h('h2', {}, 'Setup checklist — what to do for each vendor'),
+      h('p', { class: 'hint' }, 'Follow the steps in order. “Credentials” and “live” tick themselves; tick the others by hand once you have done them.'),
+      state.vendors.map((v) => {
+        const holder = h('div');
+        const repaint = () => { const q = setupSummary(v); mount(holder, h('details', { class: 'vsetup', ...(q.done < q.total ? { open: '' } : {}) },
+          h('summary', {}, h('strong', {}, v.name), ' ', h('span', { class: `badge ${q.done === q.total ? 'ok' : 'warn'}` }, `${q.done} of ${q.total}`), q.next && h('span', { class: 'hint' }, ` Next: ${q.next.text.slice(0, 80)}${q.next.text.length > 80 ? '…' : ''}`)),
+          setupList(v, repaint), h('a', { class: 'btn small', href: `#/vendor/${v.id}` }, `Open ${v.name}`))); };
+        repaint(); return holder; })),
     h('div', { class: 'card' }, h('h2', {}, 'Vendors'),
       state.vendors.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, ['Vendor', 'Type', 'Status', 'Transport', 'Credentials', 'Markup', 'Last fetch', 'Items'].map((t) => h('th', {}, t)))),
@@ -229,12 +270,13 @@ async function overview(body, d, id) {
   const s = d.summary;
   const keys = await api('GET', '/keys');
   const steps = h('div');
+  const setup = setupCard(s);
   const run = h('button', { class: 'btn primary', onclick: () => busy(run, async () => {
     const r = await api('POST', `/vendors/${id}/autosetup`);
     mount(steps, h('div', { class: `banner ${r.ok ? 'info' : 'bad'}` }, r.ok ? 'Setup complete — this vendor is live.' : 'Setup did not finish — see the failed step below.'),
       h('ul', { class: 'steps' }, r.steps.map((x) => h('li', {}, h('span', { class: `ic ${x.warn ? 'warn' : x.ok ? 'ok' : 'no'}` }, x.warn ? '!' : x.ok ? '✓' : '✕'), h('div', {}, h('strong', {}, x.name), h('div', { class: 'hint' }, x.detail))))),
       r.ok && h('button', { class: 'btn', onclick: reload }, 'Refresh page'));
-    if (r.ok) { const b = document.querySelector('.head h1 .badge'); if (b) { b.className = 'badge live'; b.textContent = 'live'; } }
+    if (r.ok) { const b = document.querySelector('.head h1 .badge'); if (b) { b.className = 'badge live'; b.textContent = 'live'; } if (r.summary) { s.status = r.summary.status; s.credentials = r.summary.credentials; } setup.repaint(); }
     refreshVendors();
   }) }, 'Run auto-setup');
   const baseIn = inp(state.me.baseUrl || location.origin);
@@ -250,6 +292,7 @@ async function overview(body, d, id) {
   };
   baseIn.addEventListener('input', paint); paint();
   mount(body,
+    setup.el,
     !s.https && h('div', { class: 'banner warn' }, 'This vendor uses plain http, so its credentials travel unencrypted. Ask the vendor for https or an IP whitelist.'),
     s.credentials.some((x) => x.primary && !x.set) && h('div', { class: 'banner bad' }, 'Credentials are missing. ', h('a', { href: `#/vendor/${id}/credentials` }, 'Add them'), ' before running setup.'),
     s.lastFetch?.truncated && h('div', { class: 'banner warn' }, 'The last fetch stopped at the page limit, so the list may be incomplete. Raise “max pages” on the Connection tab.'),

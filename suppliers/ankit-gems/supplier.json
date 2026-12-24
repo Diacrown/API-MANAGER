@@ -11,8 +11,14 @@
       "url": "https://agsoftbackend.ankitgems.com/api/client/v1/auth/login",
       "bodyType": "json",
       "fields": [
-        { "name": "data.userName", "env": "ANKIT_GEMS_USERNAME" },
-        { "name": "data.password", "env": "ANKIT_GEMS_PASSWORD" }
+        {
+          "name": "data.userName",
+          "env": "ANKIT_GEMS_USERNAME"
+        },
+        {
+          "name": "data.password",
+          "env": "ANKIT_GEMS_PASSWORD"
+        }
       ],
       "tokenPath": "data.token",
       "headerName": "Authorization",
@@ -20,13 +26,44 @@
     },
     "query": [],
     "headers": [],
-    "body": { "type": "json", "fields": [], "template": { "data": {} } },
-    "pagination": { "type": "none" }
+    "body": {
+      "type": "json",
+      "fields": [],
+      "template": {
+        "data": {}
+      }
+    },
+    "pagination": {
+      "type": "none"
+    }
   },
-  "response": { "recordPath": null },
+  "response": {
+    "recordPath": null
+  },
   "fieldMap": {},
-  "cache": { "ttlSeconds": 900 },
+  "cache": {
+    "ttlSeconds": 900
+  },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Ask Ankit Gems for API access: you still need a username and password from them."
+    },
+    {
+      "text": "Open the Credentials tab and enter that username and password.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. It logs in, reads the stock and marks the vendor live.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab. Ankit's reply layout is not documented, so check the fields found and ask Ankit whether their price is a list or a net price."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
   "notes": [
     "Two-step login: POST the username/password to the login URL, read data.token from the reply, then send it as 'Authorization: Bearer <token>' on the stock request. The hub does this automatically once per refresh.",
     "Credentials have NOT been supplied yet. Set ANKIT_GEMS_USERNAME and ANKIT_GEMS_PASSWORD on the Credentials tab.",

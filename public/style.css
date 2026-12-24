@@ -87,5 +87,9 @@ label.f { display: block; margin-bottom: 12px; } label.f > span { display: block
 
 .card h3 { margin: 16px 0 6px; } .card h3:first-child { margin-top: 0; }
 
+.steps .ic.todo { background: #cbd2dc; color: #3b4351; } .steps.setup { margin: 6px 0 4px; padding-left: 0; } .steps.setup li.done > div > span:first-child { color: var(--muted); }
+.steps .tick { width: 18px; height: 18px; margin: 1px 1px 0 1px; flex: none; accent-color: var(--ok); }
+.setupcard > summary, .vsetup > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .setupcard > summary h2 { margin: 0; } .setupcard > summary::marker, .vsetup > summary::marker { color: var(--muted); }
+.vsetup { border-top: 1px solid #eef0f4; padding: 10px 0; } .vsetup:first-of-type { border-top: 0; } .vsetup .btn { margin: 6px 0 2px 28px; }
 .steps .ic.warn { background: #d97706; } .hidden { display: none !important; }
 .card > h2 + .fgrid, .card > h2 + .row { margin-top: 12px; }

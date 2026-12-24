@@ -33,6 +33,25 @@
     "ttlSeconds": 900
   },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open this vendor's Credentials tab and enter your Akarsh username and password exactly as in Akarsh's registration e-mail (the username contains a space).",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. It logs in, reads the stock and marks the vendor live.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and choose which price your website should show: the net price (NET_RATE / NET_VALUE) or the list price. Save the mapping."
+    },
+    {
+      "text": "Ask Akarsh what the STAGE column values A and M mean, and hide or rename the column if your site should not show it."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page (global or for this vendor)."
+    }
+  ],
   "notes": [
     "Two possible usernames were supplied; the second is stored as AKARSH_USERNAME_ALT. Auto-setup tries both and keeps the one that works.",
     "namespace, soapAction and parameter names are ASMX defaults/guesses - auto-setup corrects them from the live WSDL.",

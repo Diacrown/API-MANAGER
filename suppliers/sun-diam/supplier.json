@@ -11,25 +11,68 @@
       "url": "http://122.179.139.79:9393/token",
       "bodyType": "form",
       "fields": [
-        { "name": "username", "env": "SUN_DIAM_USERNAME" },
-        { "name": "password", "env": "SUN_DIAM_PASSWORD" },
-        { "name": "grant_type", "value": "password" }
+        {
+          "name": "username",
+          "env": "SUN_DIAM_USERNAME"
+        },
+        {
+          "name": "password",
+          "env": "SUN_DIAM_PASSWORD"
+        },
+        {
+          "name": "grant_type",
+          "value": "password"
+        }
       ],
       "tokenPath": "access_token",
       "headerName": "Authorization",
       "prefix": "Bearer "
     },
     "query": [
-      { "name": "dt", "value": "2000-01-01 00:00:00" }
+      {
+        "name": "dt",
+        "value": "2000-01-01 00:00:00"
+      }
     ],
     "headers": [],
-    "body": { "type": "none", "fields": [] },
-    "pagination": { "type": "none" }
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
   },
-  "response": { "recordPath": null },
+  "response": {
+    "recordPath": null
+  },
   "fieldMap": {},
-  "cache": { "ttlSeconds": 900 },
+  "cache": {
+    "ttlSeconds": 900
+  },
   "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter your Sun Diam username and password. The logins in their PDF are samples.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. The hub logs in, gets a token and reads the stock list.",
+      "check": "live"
+    },
+    {
+      "text": "If the list is empty or short, ask Sun Diam what the dt date does, then change it on the Connection tab under Query parameters."
+    },
+    {
+      "text": "Open the Field mapping tab and choose the price column (their PDF does not show it). Save the mapping."
+    },
+    {
+      "text": "Ask Sun Diam for an https address (their address is plain http)."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
   "notes": [
     "Two steps (the vendor's DTrade API, an OAuth-style 'password' token): the hub POSTs username, password and grant_type=password (form body) to /token, reads access_token from the JSON reply, then GETs /api/DToW/StockList with 'Authorization: Bearer <token>'. The token lasts about 3 days (expires_in 259199 s); the hub logs in again on every refresh.",
     "The StockList call takes a date, dt. The vendor's examples use 2021-09-11 09:41:00 and 2021-05-01 and the sample rows are dated after it, so dt looks like 'changes since'. The hub sends a very old date (2000-01-01 00:00:00) to get the whole list. If the stock comes back empty or partial, ask the vendor what dt means and change it on the Connection tab (Query parameters).",
