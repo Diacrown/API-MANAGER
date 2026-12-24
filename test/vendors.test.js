@@ -348,9 +348,38 @@ test('M Suresh: a no-login RapNet XML file is downloaded, stones found, RapNetPr
     assert.equal(s.count, 25);
     const it = s.items[0];
     assert.equal(it.stockId, 'MS-0'); assert.equal(it.shape, 'ROUND'); assert.equal(it.color, 'G'); assert.equal(it.clarity, 'VS1'); assert.equal(it.cut, 'EX');
-    // XML (like CSV) delivers numbers as text; the hub keeps them as sent unless a markup rewrites the price
-    assert.equal(Number(it.pricePerCarat), 3900); assert.equal(Number(it.rapPrice), 6000); assert.equal(Number(it.discount), -35); assert.equal(it.lab, 'GIA');
+    // XML delivers numbers as text; the feed turns the standard numeric columns into real numbers
+    assert.strictEqual(it.pricePerCarat, 3900); assert.strictEqual(it.rapPrice, 6000); assert.strictEqual(it.discount, -35); assert.equal(it.lab, 'GIA');
     assert.equal(it.imageUrl, 'https://example.invalid/i.jpg?a=1&b=2'); assert.equal(it.videoUrl, 'https://example.invalid/v.html');
-    assert.ok(Number(it.carat) > 0);
+    assert.equal(typeof it.carat, 'number'); assert.ok(it.carat > 0);
+    assert.equal(typeof it.certificateNo, 'string', 'certificate numbers stay text');
   } finally { t.close(); }
+});
+
+test('numbers as text: only plain numbers in the standard numeric columns become numbers; ids, certificates, currency text and long digits stay as sent', async () => {
+  const csv = ['Stock #,Weight,RapNetPrice,Rapprice,Discount,Depth %,Certificate #,Color',
+    '0012345,1.20,3900,6000,-35.5,62.4,2141234567,G',
+    'A-7,"1,200",$4000,N/A,,61,0098765432,F',
+    '0099,0.5,1234567890123456789,6000,+10,.5,5,E'].join('\n');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'num-'));
+  fs.mkdirSync(path.join(dir, 's', 'n1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 's', 'n1', 'supplier.json'), JSON.stringify({ id: 'n1', name: 'N1', protocol: 'rest', endpoint: 'https://v.example/f.csv', rest: { method: 'GET', auth: { type: 'none' }, query: [], headers: [], body: { type: 'none', fields: [] }, pagination: { type: 'none' } }, response: {}, fieldMap: {}, cache: { ttlSeconds: 60 } }));
+  const hub = createHub({ suppliersDir: path.join(dir, 's'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {}, fetchImpl: async () => new Response(csv, { status: 200, headers: { 'Content-Type': 'text/csv' } }) });
+  const r = await hub.autoSetup('n1');
+  assert.equal(r.ok, true, JSON.stringify(r.steps));
+  const [a, b, c] = (await hub.getStock('n1')).items;
+  assert.strictEqual(a.carat, 1.2); assert.strictEqual(a.pricePerCarat, 3900); assert.strictEqual(a.rapPrice, 6000); assert.strictEqual(a.discount, -35.5); assert.strictEqual(a.depthPct, 62.4);
+  assert.strictEqual(a.stockId, '0012345'); assert.strictEqual(a.certificateNo, '2141234567'); assert.strictEqual(a.color, 'G');
+  assert.strictEqual(b.carat, '1,200', 'a thousands comma is not a plain number'); assert.strictEqual(b.pricePerCarat, '$4000'); assert.strictEqual(b.rapPrice, 'N/A'); assert.strictEqual(b.discount, '');
+  assert.strictEqual(b.certificateNo, '0098765432'); assert.strictEqual(b.depthPct, 61);
+  assert.strictEqual(c.pricePerCarat, '1234567890123456789', '16+ digits would lose precision'); assert.strictEqual(c.discount, 10); assert.strictEqual(c.depthPct, 0.5); assert.strictEqual(c.stockId, '0099');
+  // edge cases found in review: trailing zeros do not count as digits, tiny values and -0 are handled, nothing is silently turned into 0
+  const csv2 = ['Weight,RapNetPrice,Rapprice,Discount', '100.0000000000000,1.500000000000000,0.0000001,-0.00', `0.${'0'.repeat(400)}1,0,00012,x`].join('\n');
+  const hub2 = createHub({ suppliersDir: path.join(dir, 's'), snapshotDir: path.join(dir, 'snap2'), envFile: path.join(dir, '.env'), env: {}, fetchImpl: async () => new Response(csv2, { status: 200, headers: { 'Content-Type': 'text/csv' } }) });
+  assert.equal((await hub2.autoSetup('n1')).ok, true);
+  const [d1, d2] = (await hub2.getStock('n1')).items;
+  assert.strictEqual(d1.carat, 100); assert.strictEqual(d1.pricePerCarat, 1.5); assert.strictEqual(d1.rapPrice, '0.0000001', 'tiny values would print as 1e-7, so they stay as sent'); assert.ok(Object.is(d1.discount, 0), 'never -0');
+  assert.strictEqual(d2.carat, `0.${'0'.repeat(400)}1`, 'must not underflow to 0'); assert.strictEqual(d2.pricePerCarat, 0); assert.strictEqual(d2.rapPrice, 12); assert.strictEqual(d2.discount, 'x');
+  // the stored snapshot keeps exactly what the vendor sent
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'snap', 'n1.json'), 'utf8')).rows[0]['Weight'], '1.20');
 });

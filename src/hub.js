@@ -500,6 +500,29 @@ export function createHub({
     if (!entries.length && !refused.length) return rows;
     return rows.map((r) => { const o = { ...r }; for (const [from, to] of entries) if (from in o) { o[to] = o[from]; delete o[from]; } for (const from of refused) delete o[from]; return o; });
   }
+  // ---------- numbers: XML / CSV / SOAP vendors send "1.02" as text; the feed gives the website real numbers ----------
+  // Only the standard numeric columns, and only text that is a plain decimal number. Stock and certificate numbers (which can start with 0),
+  // prices with currency signs or thousands commas, "N/A" and the like are left exactly as the vendor sent them.
+  const NUMERIC_FIELDS = ['carat', 'pricePerCarat', 'totalPrice', 'rapPrice', 'discount', 'length', 'width', 'depth', 'depthPct', 'tablePct', 'ratio', 'crownAngle', 'crownHeight', 'pavilionAngle', 'pavilionDepth'];
+  const PLAIN_NUMBER = /^[+-]?(\d+(\.\d+)?|\.\d+)$/;
+  const plainNumber = (v) => {
+    if (typeof v !== 'string') return undefined;
+    const t = v.trim();
+    if (!PLAIN_NUMBER.test(t)) return undefined;
+    const body = t.replace(/^[+-]/, '');
+    const sig = (body.includes('.') ? body.replace(/0+$/, '') : body).replace(/\D/g, '').replace(/^0+/, ''); // significant digits; trailing zeros after the decimal point do not count
+    if (sig.length > 15) return undefined; // more digits than a number can hold exactly
+    const n = Number(t);
+    if (!Number.isFinite(n) || (n === 0 && sig.length) || /e/i.test(String(n))) return undefined; // vanishingly small or huge values are left as the vendor sent them
+    return n === 0 ? 0 : n; // never -0
+  };
+  function coerceNumbers(rows) {
+    return rows.map((r) => {
+      let o = r;
+      for (const k of NUMERIC_FIELDS) { const n = plainNumber(r[k]); if (n !== undefined) { if (o === r) o = { ...r }; o[k] = n; } }
+      return o;
+    });
+  }
   // ---------- pricing: the markup added on top of what the vendor charges ----------
   // The stored snapshot always keeps the vendor's own prices. The markup is applied when stock is read, so changing it takes effect at once, with no refetch.
   const DEFAULT_MARKUP = { type: 'none', value: 0 };
@@ -646,7 +669,7 @@ export function createHub({
     const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${mk.type}:${mk.value}|${hide.join(',')}`;
     let m = mappedMemo.get(s.id);
     if (m?.key !== key) {
-      const items = publish(applyFieldMap(snap.rows, s.fieldMap, snap.fields, isActive(mk) ? SHOWN_PRICE : null), mk, hide, s.fieldMap);
+      const items = publish(coerceNumbers(applyFieldMap(snap.rows, s.fieldMap, snap.fields, isActive(mk) ? SHOWN_PRICE : null)), mk, hide, s.fieldMap);
       m = { key, items, fields: [], keys: new Set() };
       for (const r of items) for (const k of Object.keys(r)) m.keys.add(k); // every column in every row (the 50-row sample can miss late ones)
       m.fields = fieldsOf(items); mappedMemo.set(s.id, m);

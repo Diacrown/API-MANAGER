@@ -93,7 +93,8 @@ export function createAdmin({ hub, auth, keys, env, savePassword = () => {} }) {
         if (sub === 'stock' && get) {
           const { items, ...meta } = await hub.getStock(id);
           const q = (url.searchParams.get('q') ?? '').toLowerCase();
-          const rows = q ? items.filter((r) => Object.values(r).some((v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)).toLowerCase().includes(q))) : items;
+          const qNum = /^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(q.trim()) ? Number(q) : null; // "1.50" finds the number 1.5, which is how the feed now shows what the vendor sent as "1.50"
+          const rows = q ? items.filter((r) => Object.values(r).some((v) => (qNum !== null && v === qNum) || (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)).toLowerCase().includes(q))) : items;
           const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 500);
           const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
           return json(res, 200, { ...meta, matches: rows.length, limit, offset, items: rows.slice(offset, offset + limit) });

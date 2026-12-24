@@ -59,7 +59,7 @@ test('fetches via SOAP, escapes credentials, parses DataSet XML, applies fieldMa
   const c = await setup();
   const out = await c.hub.getStock('mock');
   assert.equal(out.cache, 'miss'); assert.equal(out.count, 3);
-  assert.deepEqual(out.items[0], { stockId: 'S0', Shape: 'Round & Brilliant', carat: '0.1' });
+  assert.deepEqual(out.items[0], { stockId: 'S0', Shape: 'Round & Brilliant', carat: 0.1 }); // numeric text becomes a number
   assert.equal(c.state.last.headers.soapaction, `"${NS}GetWebStock"`);
   c.close();
 });

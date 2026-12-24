@@ -299,3 +299,14 @@ test('reveal throttle is separate from login; a non-object body is a clean error
   assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: ['pw-test'] })).status, 403, 'password must be a string');
   t.close();
 });
+
+test('Data tab search: a number typed the way the vendor wrote it ("1.50") still finds the stone', async () => {
+  const t = await boot(); await t.login(); await t.call('POST', '/admin/api/vendors', NEW(t.url)); await t.call('POST', '/admin/api/vendors/vend/autosetup');
+  const first = (await t.call('GET', '/admin/api/vendors/vend/stock?limit=1')).body.items[0];
+  const numKey = Object.keys(first).find((k) => typeof first[k] === 'number');
+  assert.ok(numKey, 'the mock stock has a numeric column');
+  const typed = `${first[numKey]}${Number.isInteger(first[numKey]) ? '.00' : '0'}`; // e.g. 5 -> "5.00", 1.2 -> "1.20"
+  const hit = (await t.call('GET', `/admin/api/vendors/vend/stock?q=${encodeURIComponent(typed)}&limit=500`)).body;
+  assert.ok(hit.matches >= 1, `search "${typed}" found nothing`);
+  t.close();
+});
