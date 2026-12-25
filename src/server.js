@@ -128,11 +128,12 @@ export function createServer({
       if (url.pathname === '/api/suppliers') return send(res, 200, { suppliers: hub.list().filter((v) => scope.includes('*') || scope.includes(v.id)).map(publicInfo) }, cors);
       if (vendor && url.pathname.startsWith('/api/suppliers/')) return send(res, 200, publicInfo(hub.summary(hub.get(vendor))), cors);
       if (vendor && url.pathname.startsWith('/api/stock/')) {
+        const cur = feed.currencyFor(url.searchParams); // a bad ?currency= is refused before any vendor is called
         const snap = await hub.getStock(vendor, { force: url.searchParams.get('refresh') === '1', forPublic: true });
         const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '100', 10) || 100, 1), 1000);
         const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0);
         const { items, rawFields, reason, ...meta } = snap; // `reason` (upstream error detail) is for the admin console only
-        return send(res, 200, { ...meta, limit, offset, items: items.slice(offset, offset + limit) }, cors);
+        return send(res, 200, { ...meta, ...feed.curInfo(cur), limit, offset, items: items.slice(offset, offset + limit).map((it) => feed.convertPrices(it, cur)) }, cors);
       }
       return send(res, 404, { error: 'not_found' }, cors);
     } catch (e) {

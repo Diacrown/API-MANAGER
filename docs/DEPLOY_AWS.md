@@ -10,18 +10,36 @@
 
 ---
 
-## Part A: before you start (10 minutes)
+## Part A: before you start (20 minutes)
 
-### A1. Protect your AWS login
-1. Sign in at <https://console.aws.amazon.com> with your AWS account.
-2. Click your name (top right) > **Security credentials**.
-3. Under **Multi-factor authentication (MFA)** choose **Assign MFA device**, pick **Authenticator app**, and scan the QR code with Google Authenticator / Authy / 1Password. Enter two codes in a row.
-4. *You should see:* your MFA device listed. (If you use the "root user", create an everyday user later; never use root for daily work.)
+### A1. Which AWS login to use: root or IAM user?
+**Use an IAM user for everything in this guide. Keep the root user locked away.**
+* The **root user** is the email address you signed up to AWS with. It can do anything, including closing the account and changing billing, and it cannot be restricted. If its password leaks, the whole account is gone.
+* An **IAM user** is a separate sign-in you create, allowed to do only what you give it. If it leaks you switch it off and the account is safe.
+* Use root only for: the one-time steps below, billing/payment changes, and recovering access.
+
+**Step 1: lock the root user (once).**
+1. Sign in at <https://console.aws.amazon.com> choosing **Root user** and your account email.
+2. Click your account name (top right) > **Security credentials**.
+3. Under **Multi-factor authentication (MFA)** choose **Assign MFA device**, pick **Authenticator app**, scan the QR code with Google Authenticator / Authy / 1Password, and enter two codes in a row.
+4. *You should see:* your MFA device listed. Do not create access keys for root.
+
+**Step 2: let IAM users see billing (once, still as root).** Click your account name > **Account**. Scroll to **IAM user and role access to Billing information** > **Edit**, tick **Activate IAM Access**, **Update**. (Without this your everyday user cannot set up the budget in A2.)
+
+**Step 3: create your everyday user (still as root).**
+1. In the search bar type **IAM** > **Users** > **Create user**.
+2. User name: `diacrown-admin`. Tick **Provide user access to the AWS Management Console** > **I want to create an IAM user** > **Custom password** (save it in your password manager). Untick "must create a new password" if you like.
+3. Next > **Attach policies directly**. Search and tick **AmazonLightsailFullAccess**. Search and tick **Billing** (the AWS-managed policy named *Billing*: it gives this user access to the billing pages, which you need to create the budget. It is broad, so if you prefer, skip it and create the budget as root in A2).
+4. Next > **Create user**. Copy the **Console sign-in URL** shown (it looks like `https://123456789012.signin.aws.amazon.com/console`) and bookmark it.
+5. Open that user > **Security credentials** > **Assign MFA device** > Authenticator app. Do the same two-code check.
+
+**Step 4: sign out, then sign in as `diacrown-admin`** using the bookmarked URL (or on the normal sign-in page choose **IAM user** and enter the 12-digit account id). *From here on, every step in this guide uses this user.* Lightsail does not need any other permission.
 
 ### A2. Get an alarm for surprise bills
 1. In the console search bar type **Budgets** > **Create budget** > **Use a template** > **Monthly cost budget**.
 2. Amount: **25** (US$). Put your email in the alert box. Create.
 3. *You should see:* the budget listed. You will get an email if spending nears the amount.
+4. If the Budgets page says *access denied*, sign out and create this one budget as the root user (the only other thing root is needed for), then go back to `diacrown-admin`.
 
 ### A3. Things to have ready
 * The name you will use for the hub, for example **`stock.diacrown.com`** (a sub-domain of a domain you own), and access to that domain's DNS settings (wherever you bought the domain).
@@ -50,7 +68,8 @@
 1. Still on the **Networking** tab, scroll to **IPv4 Firewall**.
 2. You will see rules for **SSH (22)** and **HTTP (80)**. Click **Add rule** > **HTTPS (443)** > Create.
 3. Next to **SSH** click the pencil icon > tick **Restrict to IP addresses** > add **your own public IP** (search "what is my ip" on Google) > keep **Lightsail browser SSH/RDP** ticked > Save.
-4. *You should see:* three rules: SSH (restricted), HTTP, HTTPS.
+4. If the page also shows an **IPv6 Firewall** section, do the same there: restrict **SSH** to your IPv6 address, or delete the SSH rule (the Lightsail browser SSH button keeps working). Otherwise the restriction above only covers IPv4.
+5. *You should see:* three rules: SSH (restricted), HTTP, HTTPS.
    *(If your home IP changes often, skip the restriction; the server also rate-limits SSH logins.)*
 
 ### B4. Turn on automatic backups of the whole server

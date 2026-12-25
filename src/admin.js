@@ -174,6 +174,9 @@ export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null,
       if (p === '/vendors' && req.method === 'POST') return json(res, 201, hub.create(await readJson(req)));
       if (p === '/pricing' && req.method === 'GET') return json(res, 200, hub.pricingOverview());
       if (p === '/pricing' && req.method === 'PUT') { hub.setPricing(await readJson(req)); return json(res, 200, hub.pricingOverview()); }
+      if (p === '/fx' && req.method === 'GET') return json(res, 200, hub.rates());
+      if (p === '/fx' && req.method === 'PUT') { const b = await readJson(req); return json(res, 200, hub.setRates(b, { force: b.force === true })); }
+      if (p === '/fx/refresh' && req.method === 'POST') return json(res, 200, await hub.refreshRates());
       if (p === '/pricing/preview' && req.method === 'POST') return json(res, 200, { item: hub.previewMarkup(await readJson(req)) });
       if (p === '/events') return json(res, 200, { events: hub.events() });
       if (tf && p === '/2fa' && req.method === 'GET') return json(res, 200, tf.status());

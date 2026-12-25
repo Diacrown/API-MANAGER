@@ -45,13 +45,14 @@ export function createChangeStore({ dir, now = () => Date.now() }) {
   };
   return {
     /** Record what changed between two refreshes of one vendor. */
-    record(id, { added, removed, repriced }) {
+    record(id, { added, removed, repriced }, currency = 'USD') {
       const at = new Date(now()).toISOString(), day = at.slice(0, 10), v = load(id);
       const room = MAX_PER_REFRESH;
+      const c = currency && currency !== 'USD' ? { c: currency } : {}; // the currency the prices were in when recorded (absent = US dollars)
       const ev = [
-        ...added.slice(0, room).map((item) => ({ at, type: 'added', item })),
-        ...removed.slice(0, room).map((item) => ({ at, type: 'removed', item })),
-        ...repriced.slice(0, room).map((r) => ({ at, type: 'repriced', item: r.item, was: r.was })),
+        ...added.slice(0, room).map((item) => ({ at, type: 'added', item, ...c })),
+        ...removed.slice(0, room).map((item) => ({ at, type: 'removed', item, ...c })),
+        ...repriced.slice(0, room).map((r) => ({ at, type: 'repriced', item: r.item, was: r.was, ...c })),
       ];
       const d = (v.daily[day] ??= { added: 0, removed: 0, repriced: 0 });
       d.added += added.length; d.removed += removed.length; d.repriced += repriced.length;

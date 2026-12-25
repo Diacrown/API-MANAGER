@@ -671,8 +671,45 @@ function markupEditor(initial) {
     return m;
   } };
 }
+/** The "Currencies" card on the Pricing page: automatic rates on/off, the rate table, your own rates. */
+function currencyCard(fx) {
+  const edits = {};
+  const srcBadge = (r) => h('span', { class: `badge ${r.source === 'manual' ? 'ok' : r.source === 'auto' ? 'off' : 'bad'}` }, r.source === 'manual' ? 'your rate' : r.source === 'auto' ? 'automatic' : 'out of date');
+  const body = fx.rates.map((r) => {
+    const i = inp(r.manual ?? '', { type: 'number', step: 'any', min: '0', placeholder: r.auto ? String(r.auto) : 'rate' });
+    edits[r.code] = { input: i, was: r.manual };
+    return h('tr', {}, h('td', {}, h('strong', {}, r.code)), h('td', {}, r.usable ? String(r.rate) : '—'), h('td', {}, srcBadge(r)), h('td', {}, i), h('td', {}, r.at ? ago(r.at) : ''));
+  });
+  const newCode = inp('', { placeholder: 'e.g. EUR', maxlength: '3' }), newRate = inp('', { type: 'number', step: 'any', min: '0', placeholder: '1 USD = ?' });
+  const auto = h('input', { type: 'checkbox', checked: fx.auto.enabled });
+  const collect = () => {
+    const manual = {};
+    for (const [c, e] of Object.entries(edits)) { const v = e.input.value.trim(); if (v === '' && e.was !== null) manual[c] = null; else if (v !== '' && Number(v) !== e.was) manual[c] = Number(v); }
+    const code = newCode.value.trim().toUpperCase(), rate = newRate.value.trim();
+    if (code || rate) { if (!code || !rate) throw new Error('To add a currency, type both its code (e.g. EUR) and its rate'); manual[code] = Number(rate); }
+    return manual;
+  };
+  const save = h('button', { class: 'btn primary', onclick: () => busy(save, async () => {
+    const manual = collect();
+    const send = (force) => api('PUT', '/fx', { manual, auto: { enabled: auto.checked }, force });
+    try { await send(false); } catch (e) { if (e.code === 'confirm_needed' && confirm(`${e.message}\n\nSave it anyway?`)) await send(true); else throw e; }
+    toast('Currency settings saved'); reload();
+  }) }, 'Save currency settings');
+  const now = h('button', { class: 'btn', onclick: () => busy(now, async () => { await api('POST', '/fx/refresh'); toast('Rates updated'); reload(); }) }, 'Update now');
+  const a = fx.auto;
+  return h('div', { class: 'card' }, h('h2', {}, 'Currencies'),
+    h('p', { class: 'hint' }, 'Your prices are worked out in US dollars. If a vendor quotes in another currency, choose it for that vendor below and its prices are converted to dollars before your markup is added. Your website can ask for any currency listed here with ', h('code', {}, '?currency=INR'), '.'),
+    a.anyStale && h('div', { class: 'banner bad' }, `Some automatic rates are more than ${a.staleAfterDays} days old (they show “out of date” below), so prices that need them are paused. Update the rates, or type them in. ${a.error ?? ''}`),
+    a.enabled && a.error && !a.anyStale && h('div', { class: 'banner warn' }, a.error),
+    h('label', { class: 'check' }, auto, h('span', {}, 'Update rates automatically', h('small', {}, ` — ${a.provider}, about every 6 hours. A rate you type in below always wins over an automatic one.`))),
+    h('p', { class: 'hint' }, a.enabled ? (a.updatedAt ? `Automatic rates updated ${ago(a.updatedAt)}${a.rateDate ? ` (rates dated ${a.rateDate})` : ''}. ` : 'Automatic rates have not been fetched yet. ') : 'Automatic updates are off. ', now),
+    fx.rates.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Currency', '1 USD buys', 'Using', 'Your own rate', 'Updated'].map((x) => h('th', {}, x)))), h('tbody', {}, body))) : h('p', { class: 'hint' }, 'No rates yet. Switch on automatic updates and press “Update now”, or add a rate by hand below.'),
+    h('h3', {}, 'Add a currency'), h('div', { class: 'fgrid' }, field('Currency code', newCode), field('Rate (how many it takes to buy 1 US dollar)', newRate)),
+    h('div', { class: 'row' }, save));
+}
+
 async function pricingPage(view) {
-  const data = await api('GET', '/pricing');
+  const [data, fx] = await Promise.all([api('GET', '/pricing'), api('GET', '/fx')]);
   // --- global
   const g = markupEditor(data.global);
   const saveG = h('button', { class: 'btn primary', onclick: () => busy(saveG, async () => { await api('PUT', '/pricing', { global: g.get() }); toast('Global markup saved'); reload(); }) }, 'Save global markup');
@@ -699,16 +736,20 @@ async function pricingPage(view) {
     mode.addEventListener('change', toggle); toggle();
     const pricing = (hide) => ({ mode: v.pricing.mode, ...(v.pricing.markup ? { markup: v.pricing.markup } : {}), hide });
     const save = h('button', { class: 'btn primary', onclick: () => busy(save, async () => {
-      await api('PUT', `/vendors/${v.id}`, { pricing: mode.value === 'custom' ? { mode: 'custom', markup: ed.get() } : { mode: 'global' } });
-      toast(`${v.name}: markup saved`); reload();
+      await api('PUT', `/vendors/${v.id}`, { pricing: mode.value === 'custom' ? { mode: 'custom', markup: ed.get() } : { mode: 'global' }, currency: curSel.value });
+      toast(`${v.name}: pricing saved`); reload();
     }) }, 'Save');
     const active = v.effective.type !== 'invalid' && (v.effective.type !== 'none' || v.effective.floor > 0 || v.effective.round > 0);
+    const quoted = v.currency !== 'USD'; // prices are converted, so the same "unmapped / other price columns" rules apply as for a markup
     const unmapped = v.priceMapped && !v.priceMapped.pricePerCarat && !v.priceMapped.totalPrice;
+    const codes = [...new Set(['USD', ...fx.common, ...fx.rates.map((r) => r.code), v.currency])].sort((x, y) => (x === 'USD' ? -1 : y === 'USD' ? 1 : x < y ? -1 : 1));
+    const curSel = h('select', {}, codes.map((c) => h('option', { value: c, selected: c === v.currency }, c === 'USD' ? 'US dollars (USD)' : c)));
     return h('div', { class: 'card' },
-      h('div', { class: 'row' }, h('h2', { class: 'grow' }, v.name), badge(v.status), h('span', { class: `badge ${active ? 'ok' : 'off'}` }, `${markupText(v.effective)} · ${v.effective.source === 'vendor' ? 'own setting' : 'global'}`)),
-      h('div', { class: 'fgrid' }, field('Markup for this vendor', mode)), box,
-      active && unmapped && h('div', { class: 'banner bad' }, 'This vendor’s price columns are not mapped to “pricePerCarat” / “totalPrice”, so the markup cannot be added. The website feed for this vendor is paused (it answers “not configured yet”) until you map them in the vendor’s Field mapping tab, so nobody sees the vendor’s own prices.'),
-      active && v.otherPriceColumns.length > 0 && h('div', { class: 'banner warn' }, h('strong', {}, 'These other price-looking columns are published unchanged: '), v.otherPriceColumns.join(', '), '. If any of them is a cost price, hide it. ',
+      h('div', { class: 'row' }, h('h2', { class: 'grow' }, v.name), badge(v.status), quoted && h('span', { class: 'badge off' }, `prices in ${v.currency}`), h('span', { class: `badge ${active ? 'ok' : 'off'}` }, `${markupText(v.effective)} · ${v.effective.source === 'vendor' ? 'own setting' : 'global'}`)),
+      h('div', { class: 'fgrid' }, field('Markup for this vendor', mode), field('This vendor quotes prices in', curSel, 'Converted to US dollars with the rates above, before your markup.')), box,
+      v.currencyProblem && h('div', { class: 'banner bad' }, `${v.currencyProblem}. This vendor’s website feed is paused until a rate is added in the Currencies card above.`),
+      (active || quoted) && unmapped && h('div', { class: 'banner bad' }, 'This vendor’s price columns are not mapped to “pricePerCarat” / “totalPrice”, so the markup or currency conversion cannot be applied. The website feed for this vendor is paused (it answers “not configured yet”) until you map them in the vendor’s Field mapping tab, so nobody sees the vendor’s own prices.'),
+      (active || quoted) && v.otherPriceColumns.length > 0 && h('div', { class: 'banner warn' }, h('strong', {}, 'These other price-looking columns are published unchanged: '), v.otherPriceColumns.join(', '), '. If any of them is a cost price, hide it. ',
         h('button', { class: 'btn small', onclick: async () => { try { await api('PUT', `/vendors/${v.id}`, { pricing: pricing([...v.hidden, ...v.otherPriceColumns]) }); toast('Columns hidden from the feed'); reload(); } catch (e) { fail(e); } } }, 'Hide these columns')),
       v.effective.type === 'invalid' && h('div', { class: 'banner bad' }, 'This vendor’s pricing setting is invalid, so its feed is paused. Save a valid markup below.'),
       v.staleHidden.length > 0 && h('div', { class: 'banner warn' }, `These hidden columns no longer match anything: ${v.staleHidden.join(', ')}. If a column was renamed, hide it again under its new name.`),
@@ -718,6 +759,7 @@ async function pricingPage(view) {
   mount(view,
     h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Pricing & markup'), h('div', { class: 'sub' }, 'Add your margin on top of vendor prices. Your website and partners only ever receive the marked-up prices.'))),
     data.problem && h('div', { class: 'banner bad' }, h('strong', {}, 'The global pricing file has a problem, so the website feed is paused: '), data.problem, ' Save the global markup below to repair it.'),
+    currencyCard(fx),
     h('div', { class: 'card' }, h('h2', {}, 'Global markup'),
       h('p', { class: 'hint' }, 'Applies to every vendor that does not have its own setting below. Added to the price per carat and the total price. Prices a vendor leaves empty or at 0 stay as they are.'),
       g.el,

@@ -144,6 +144,7 @@ export function createMonitor({ hub, env = process.env, envFile, file, fetchImpl
         await refreshOne(v, st);
         save();
       }
+      await hub.fx?.tick(notify); // automatic currency rates, when switched on
     } catch { /* never crash the hub */ } finally { running = false; }
   }
 

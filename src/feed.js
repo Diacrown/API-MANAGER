@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { CANONICAL_FIELDS } from './mapping.js';
+import { roundFor } from './fx.js';
+import { num as priceNum, priceKind } from './money.js';
 
 // ---------- value normalisation ----------
 const k = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -99,12 +101,27 @@ export function parseQuery(sp) {
     caratMin: num('carat_min'), caratMax: num('carat_max'), priceMin: num('price_min'), priceMax: num('price_max'), ppcMin: num('ppc_min'), ppcMax: num('ppc_max'),
     image: sp.get('has_image') === '1', video: sp.get('has_video') === '1', cert: sp.get('has_certificate') === '1',
     q: (sp.get('q') ?? '').trim().toUpperCase().replace(/\s+/g, ''),
+    rate: 1, cur: 'USD', // set by the caller when the website asked for another currency: price filters then mean that currency
   };
   const sortKey = sp.get('sort') ?? 'price';
   if (!SORTS[sortKey]) throw new QueryError(`"sort" must be one of: ${Object.keys(SORTS).join(', ')}`);
   const lim = sp.get('limit'), off = sp.get('offset');
   if ((lim !== null && !/^\d+$/.test(lim)) || (off !== null && !/^\d+$/.test(off))) throw new QueryError('"limit" and "offset" must be whole numbers');
   return { f, sort: sortKey, limit: Math.min(Math.max(Number(lim ?? 100) || 100, 1), 1000), offset: Math.min(Number(off ?? 0), 10_000_000) };
+}
+const PRICE_FIELDS = ['pricePerCarat', 'totalPrice', 'rapPrice'];
+/** A price as the website will see it in the requested currency (what a price filter is compared with). */
+const shown = (x, f) => (f.rate === 1 || typeof x !== 'number' ? x : roundFor(x * f.rate, f.cur));
+/** One stone, or a "was" record, with its prices in the requested currency. */
+export function convertPrices(o, cur) {
+  if (!cur || cur.rate === 1) return o;
+  const out = { ...o };
+  for (const k of PRICE_FIELDS) {
+    if (!(k in out)) continue;
+    const kind = priceKind(out[k]); // a price written as text ("$1,200.00") is read the same way the markup reads it; one we cannot read is dropped, never shown in the wrong currency
+    if (kind === 'ok') out[k] = roundFor(priceNum(out[k]) * cur.rate, cur.code); else if (kind === 'bad') delete out[k];
+  }
+  return out;
 }
 const matches = (it, f) => {
   if (f.shape && !f.shape.has(it.shape)) return false;
@@ -118,10 +135,10 @@ const matches = (it, f) => {
   if (f.source && !f.source.has(it.source)) return false;
   if (f.caratMin !== null && !(it.carat >= f.caratMin)) return false;
   if (f.caratMax !== null && !(it.carat <= f.caratMax)) return false;
-  if (f.priceMin !== null && !(it.totalPrice >= f.priceMin)) return false;
-  if (f.priceMax !== null && !(it.totalPrice <= f.priceMax)) return false;
-  if (f.ppcMin !== null && !(it.pricePerCarat >= f.ppcMin)) return false;
-  if (f.ppcMax !== null && !(it.pricePerCarat <= f.ppcMax)) return false;
+  if (f.priceMin !== null && !(shown(it.totalPrice, f) >= f.priceMin)) return false;
+  if (f.priceMax !== null && !(shown(it.totalPrice, f) <= f.priceMax)) return false;
+  if (f.ppcMin !== null && !(shown(it.pricePerCarat, f) >= f.ppcMin)) return false;
+  if (f.ppcMax !== null && !(shown(it.pricePerCarat, f) <= f.ppcMax)) return false;
   if (f.image && !it.imageUrl) return false;
   if (f.video && !it.videoUrl) return false;
   if (f.cert && !it.certificateNo) return false;
@@ -192,8 +209,19 @@ export function createFeed({ hub, file }) {
     return arr;
   };
 
+  /** The currency a request asks for (?currency=INR): { code, rate, updatedAt }. Dollars when not asked; a currency with no usable rate is an error that lists what is available. */
+  function currencyFor(sp) {
+    const raw = sp.get('currency');
+    if (raw === null || raw.trim() === '') return { code: 'USD', rate: 1, updatedAt: null };
+    const code = raw.trim().toUpperCase();
+    const r = /^[A-Z]{3}$/.test(code) ? hub.fx.rateOf(code) : null;
+    if (!r) throw new QueryError(`"currency" must be one of: ${['USD', ...hub.fx.list().filter((x) => x.usable).map((x) => x.code)].join(', ')}`);
+    return { code, rate: r.rate, updatedAt: r.at };
+  }
+  const curInfo = (cur) => (cur.code === 'USD' ? { currency: 'USD' } : { currency: cur.code, rate: cur.rate, ratesUpdatedAt: cur.updatedAt });
+
   return {
-    aliasOf,
+    aliasOf, currencyFor, curInfo, convertPrices,
     mediaMode: () => (MEDIA_MODES.includes(st.settings.mediaProxy) ? st.settings.mediaProxy : 'images'),
     /** The picture / video / certificate links of a stone by its public id, for the media proxy. Built from every live vendor's own list (not from a filtered view), so a link a scoped key was given still resolves when another vendor offers the same certificate cheaper. */
     findItem(id) {
@@ -217,16 +245,19 @@ export function createFeed({ hub, file }) {
     },
     /** What the public API returns for GET /api/stock. */
     query(scope, sp) {
+      const cur = currencyFor(sp);
       const q = parseQuery(sp);
+      q.f.rate = cur.rate; q.f.cur = cur.code;
       const c = merged(scope);
       const all = sortedBy(c, q.sort);
       const hit = []; let n = 0;
       for (const it of all) if (matches(it, q.f)) { if (n >= q.offset && hit.length < q.limit) hit.push(it); n++; }
       const times = c.peeks.map((p) => p.fetchedAt).sort();
-      return { updatedAt: times[times.length - 1] ?? null, oldestSource: times[0] ?? null, total: c.items.length, matches: n, limit: q.limit, offset: q.offset, sources: c.sources.map((s) => ({ ...s })), items: hit };
+      return { updatedAt: times[times.length - 1] ?? null, oldestSource: times[0] ?? null, ...curInfo(cur), total: c.items.length, matches: n, limit: q.limit, offset: q.offset, sources: c.sources.map((s) => ({ ...s })), items: hit.map((it) => convertPrices(it, cur)) };
     },
     /** What the public API returns for GET /api/changes: new, gone and repriced stones (marked-up prices), newest first. */
     changes(scope, sp) {
+      const cur = currencyFor(sp);
       const sinceRaw = sp.get('since');
       const since = sinceRaw ? Date.parse(sinceRaw) : Date.now() - 7 * 86_400_000;
       if (!Number.isFinite(since)) throw new QueryError('"since" must be a date such as 2030-01-31 or 2030-01-31T08:00:00Z');
@@ -242,12 +273,12 @@ export function createFeed({ hub, file }) {
         for (const e of evs) {
           if (Date.parse(e.at) < since || (type && e.type !== type)) continue;
           const item = cleanItem(e.item), sid = String(e.item.stockId ?? e.item.certificateNo ?? '').trim();
-          events.push({ at: e.at, type: e.type, source: alias, item: { id: `${alias}-${sid}`, source: alias, ...item }, ...(e.was ? { was: e.was } : {}) });
+          events.push({ at: e.at, type: e.type, source: alias, item: convertPrices({ id: `${alias}-${sid}`, source: alias, ...item }, cur), ...(e.was ? { was: convertPrices(e.was, cur) } : {}) });
         }
         for (const [day, d] of Object.entries(days)) { const a = (daily[day] ??= { date: day, added: 0, removed: 0, repriced: 0 }); a.added += d.added; a.removed += d.removed; a.repriced += d.repriced; }
       }
       events.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-      return { since: new Date(since).toISOString(), total: events.length, limit, offset, daily: Object.values(daily).sort((a, b) => (a.date < b.date ? 1 : -1)), events: events.slice(offset, offset + limit) };
+      return { since: new Date(since).toISOString(), ...curInfo(cur), total: events.length, limit, offset, daily: Object.values(daily).sort((a, b) => (a.date < b.date ? 1 : -1)), events: events.slice(offset, offset + limit) };
     },
     /** Console view: names, counts and what the clean-up removed. */
     overview() {

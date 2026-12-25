@@ -9,6 +9,8 @@ import { writeEnvVar } from './envfile.js';
 import { createChangeStore, diffItems } from './changes.js';
 import { parseCsv, decodeText, CsvError } from './csv.js';
 import { parseXlsx, isXlsx, isOldExcel } from './xlsx.js';
+import { createFx, FxError } from './fx.js';
+import { num, priceKind, r2 } from './money.js';
 import { fetchRest, buildRequest, buildLoginRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,6 +66,7 @@ export function createHub({
   envFile = process.env.ENV_FILE || path.join(ROOT, '.env'),
   env = process.env,
   fetchImpl = globalThis.fetch,
+  fxFetch = globalThis.fetch, // the currency-rate service; separate from fetchImpl, which is for vendors
   now = () => Date.now(),
 } = {}) {
   const memo = new Map();
@@ -73,6 +76,8 @@ export function createHub({
   let pricingMemo = null;
   const events = [];
   const log = (e) => { events.unshift({ ts: new Date(now()).toISOString(), ...e }); events.length = Math.min(events.length, 300); };
+  const fx = createFx({ file: path.join(path.dirname(snapshotDir), 'fx.json'), now, fetchImpl: fxFetch, log });
+  const asHubError = (e) => (e instanceof FxError ? new HubError(e.message, e.code, e.status) : e);
 
   // ---------- registry ----------
   let problems = [];
@@ -160,7 +165,7 @@ export function createHub({
     return {
       id: s.id, name: s.name, status: s.status, protocol: s.protocol, endpoint: s.endpoint,
       https: s.protocol === 'upload' || /^https:/i.test(s.endpoint) && (s.rest?.auth?.type !== 'login' || /^https:/i.test(String(s.rest.auth.url))), cacheTtlSeconds: s.cache?.ttlSeconds ?? 900,
-      schedule: s.schedule ?? null, rateLimitSeconds: s.rateLimit?.minIntervalSeconds ?? null, credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s), setup: s.setup ?? [],
+      schedule: s.schedule ?? null, rateLimitSeconds: s.rateLimit?.minIntervalSeconds ?? null, credentials: credentialStatus(s), docs: `suppliers/${s.id}/API.md`, markup: effectiveMarkup(s), currency: vendorCurrency(s), setup: s.setup ?? [],
       lastFetch: snap ? { at: snap.fetchedAt, count: snap.count, format: snap.format, pages: snap.pages ?? 1, truncated: Boolean(snap.truncated) } : null,
     };
   };
@@ -322,6 +327,12 @@ export function createHub({
       if (o.rest?.pagination?.in === 'body' && o.rest.pagination.type !== 'none' && !(o.rest.method === 'POST' && ['json', 'form'].includes(o.rest.body?.type))) bad('Page numbers can only go in the body of a POST request that has a JSON or form body - set the method and body, or send them in the URL instead');
     }
     if (cfg.pricing !== undefined) { const pr = cleanPricing(cfg.pricing, base.pricing); if (pr) o.pricing = pr; else delete o.pricing; }
+    if (cfg.currency !== undefined) { // the currency this vendor's prices are quoted in (converted to US dollars before the markup is added)
+      const c = String(cfg.currency ?? '').trim().toUpperCase();
+      if (c === '' || c === 'USD') delete o.currency;
+      else if (/^[A-Z]{3}$/.test(c)) o.currency = c;
+      else bad('The currency must be a three-letter code such as USD, INR or EUR');
+    }
     if (cfg.timeoutSeconds !== undefined) { const n = Number(cfg.timeoutSeconds); if (!Number.isInteger(n) || n < 5 || n > 600) bad('Timeout must be 5-600 seconds'); o.timeoutSeconds = n; }
     if (cfg.response !== undefined) { const rp = cfg.response.recordPath; if (rp != null && (typeof rp !== 'string' || rp.length > 200)) bad('"recordPath" must be text'); o.response = { recordPath: rp || null }; }
     if (cfg.fieldMap !== undefined) {
@@ -651,23 +662,32 @@ export function createHub({
   const isActive = (m) => (m.type === 'percent' || m.type === 'perCarat' ? m.value > 0 : m.type === 'tiered' ? m.tiers.some((x) => x.value > 0) : false) || (m.type !== 'invalid' && (m.floor > 0 || m.round > 0));
   const markupLabel = (m) => (m.type === 'none' ? 'none' : m.type === 'tiered' ? `tiered by ${m.by}` : m.type === 'percent' ? `${m.value}%` : `$${m.value}/ct`);
 
-  function num(v) {
-    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    if (typeof v !== 'string' || v.trim() === '') return null;
-    let s = v.trim().replace(/\b(usd|eur|gbp|inr|aud|cad|hkd|aed|chf|jpy)\b/gi, '').replace(/[$€£¥₹\s]/g, '');
-    s = /^\d+,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, ''); // "1200,50" is a decimal comma; "1,200" a thousands comma
-    const n = Number(s);
-    return s !== '' && Number.isFinite(n) ? n : null;
-  }
-  /** 'ok' = a usable price, 'none' = the vendor's "no price" (empty, 0, plain text like N/A), 'bad' = something that holds a price we cannot read. */
-  const priceKind = (v) => {
-    if (v === undefined || v === null || v === '') return 'none';
-    const n = num(v);
-    if (n !== null) return n > 0 ? 'ok' : n === 0 ? 'none' : 'bad';
-    if (typeof v === 'string') return /\d/.test(v) ? 'bad' : 'none';
-    return 'bad'; // objects, arrays, booleans
+  // ---------- currency: vendors may quote in another currency; everything is converted to US dollars first, then the markup is added ----------
+  const PRICE_KEYS = ['pricePerCarat', 'totalPrice', 'rapPrice'];
+  /** The currency a vendor's prices are in. A damaged value (hand-edited file) is kept as-is so the feed pauses instead of treating it as dollars. */
+  const vendorCurrency = (s) => (s.currency === undefined || s.currency === null ? 'USD' : String(s.currency));
+  const currencyOk = (c) => /^[A-Z]{3}$/.test(c);
+  const vendorRate = (s) => { const c = vendorCurrency(s); return currencyOk(c) ? fx.rateOf(c) : null; };
+  const needsRate = (s) => vendorCurrency(s) !== 'USD';
+  /** Why a vendor's currency cannot be used right now, or null. */
+  const currencyProblem = (s) => {
+    const c = vendorCurrency(s);
+    if (c === 'USD') return null;
+    if (!currencyOk(c)) return `The currency "${c}" in this vendor's settings is not a three-letter code`;
+    return fx.rateOf(c) ? null : `This vendor's prices are in ${c}, but ${fx.why(c)}`;
   };
-  const r2 = (x) => Math.round(Number((x * 100).toPrecision(12))) / 100; // the toPrecision step removes floating-point noise before rounding
+  /** One stone with its prices converted from `rate` units per dollar into dollars. A price that cannot be read is removed rather than published in the wrong currency. */
+  function toBase(it, rate) {
+    if (!rate || rate === 1) return it;
+    const o = { ...it };
+    for (const k of PRICE_KEYS) {
+      if (!(k in o)) continue;
+      const kind = priceKind(o[k]);
+      if (kind === 'ok') o[k] = r2(num(o[k]) / rate); else if (kind === 'bad') delete o[k];
+    }
+    return o;
+  }
+
   /** The rule that applies to this stone: the plain markup, or the tier matching its carat size / cost price. A stone whose size cannot be read gets the last (largest) tier. */
   function ruleFor(m, o) {
     if (m.type !== 'tiered') return m;
@@ -731,6 +751,7 @@ export function createHub({
   }
   const PRICEISH = /rate|price|value|amount|dollar|cost|disc|net|rap|usd|fob|margin|tot(al)?\b|cash|ask|bid|ppc|pcarat|dcaret|sell|buy|pay/i;
   const SHOWN_PRICE = new Set(['pricePerCarat', 'totalPrice', 'rapPrice', 'discount']);
+  const dropFor = (s, mk) => (isActive(mk) || needsRate(s) ? SHOWN_PRICE : null); // price columns that would collide with a mapped one are dropped, never published as-is
   const looksLikePrice = (x) => !SHOWN_PRICE.has(x) && (PRICEISH.test(x) || PRICE_WORDS.has(normName(x)));
   /** Everything the Pricing page needs: each vendor's setting, the effective markup, and which price-like columns would still be published as-is. */
   function pricingOverview() {
@@ -740,7 +761,7 @@ export function createHub({
       const keys = snap ? [...(mappedMemo.get(s.id)?.keys ?? [])] : null;
       const rawKeys = new Set(snap?.fields ?? []);
       const hidden = s.pricing?.hide ?? [];
-      return { id: s.id, name: s.name, status: s.status, pricing: s.pricing ?? { mode: 'global' }, effective: effectiveMarkup(s),
+      return { id: s.id, name: s.name, status: s.status, pricing: s.pricing ?? { mode: 'global' }, effective: effectiveMarkup(s), currency: vendorCurrency(s), currencyProblem: currencyProblem(s),
         priceMapped: keys ? { pricePerCarat: keys.includes('pricePerCarat'), totalPrice: keys.includes('totalPrice') } : null,
         otherPriceColumns: keys ? keys.filter(looksLikePrice) : [], hidden,
         staleHidden: snap ? hidden.filter((h) => !keys.some((k) => normName(k) === normName(h)) && !rawKeys.has(h)) : [] };
@@ -750,19 +771,23 @@ export function createHub({
   function assertPublishable(s, snap) {
     const m = effectiveMarkup(s);
     if (m.type === 'invalid') throw new HubError('Pricing settings are invalid - the feed is paused until they are fixed', 'pricing_not_ready', 503);
-    if (isActive(m) && snap.rows.length) {
+    const cp = needsRate(s) && snap.rows.length ? currencyProblem(s) : null;
+    if (cp) throw new HubError(`${cp} - the feed is paused until a rate is added on the Pricing page`, 'pricing_not_ready', 503);
+    if ((isActive(m) || needsRate(s)) && snap.rows.length) {
       const keys = mappedMemo.get(s.id)?.keys;
-      if (!keys?.has('pricePerCarat') && !keys?.has('totalPrice')) throw new HubError('A markup is set but this vendor\'s price columns are not mapped - the feed is paused until they are', 'pricing_not_ready', 503);
+      if (!keys?.has('pricePerCarat') && !keys?.has('totalPrice')) throw new HubError(`${isActive(m) ? 'A markup is set' : 'This vendor quotes in another currency'} but its price columns are not mapped - the feed is paused until they are`, 'pricing_not_ready', 503);
     }
   }
   const previewMarkup = ({ markup, item } = {}) => markupItem(item && typeof item === 'object' ? item : {}, cleanMarkup(markup, 'Markup'));
 
   function view(s, snap) {
     const mk = effectiveMarkup(s), hide = s.pricing?.hide ?? [];
-    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${JSON.stringify(mk)}|${hide.join(',')}`;
+    const cur = vendorCurrency(s), rt = vendorRate(s);
+    const key = `${snap.fetchedAt}|${JSON.stringify(s.fieldMap ?? {})}|${JSON.stringify(mk)}|${hide.join(',')}|${cur}:${rt?.rate ?? 'x'}`;
     let m = mappedMemo.get(s.id);
     if (m?.key !== key) {
-      const items = publish(coerceNumbers(applyFieldMap(snap.rows, s.fieldMap, snap.fields, isActive(mk) ? SHOWN_PRICE : null)), mk, hide, s.fieldMap);
+      const own = coerceNumbers(applyFieldMap(snap.rows, s.fieldMap, snap.fields, dropFor(s, mk)));
+      const items = publish(rt && rt.rate !== 1 ? own.map((it) => toBase(it, rt.rate)) : own, mk, hide, s.fieldMap); // with no usable rate the console still shows the vendor's own figures; the public feed is blocked by assertPublishable
       m = { key, items, fields: [], keys: new Set() };
       for (const r of items) for (const k of Object.keys(r)) m.keys.add(k); // every column in every row (the 50-row sample can miss late ones)
       m.fields = fieldsOf(items); mappedMemo.set(s.id, m);
@@ -773,16 +798,17 @@ export function createHub({
   /** Saves a new list of stones as the vendor's current stock and records what changed since the previous one. Throws (keeping the old data) when the new list is empty. */
   function commit(s, r) {
     const id = s.id;
-    const snap = { supplier: id, fetchedAt: new Date(now()).toISOString(), format: r.format, count: r.rows.length, fields: r.fields ?? fieldsOf(r.rows), pages: r.pages, truncated: r.truncated, rows: r.rows };
+    const cur = vendorCurrency(s);
+    const snap = { supplier: id, ...(cur !== 'USD' ? { currency: cur } : {}), fetchedAt: new Date(now()).toISOString(), format: r.format, count: r.rows.length, fields: r.fields ?? fieldsOf(r.rows), pages: r.pages, truncated: r.truncated, rows: r.rows };
     const prev = readSnapshot(id);
     if (!r.rows.length && prev?.count > 0) throw new HubError(`${s.name} returned an empty list. The last good data (${prev.count} stones) is being kept - if it really has no stock, pause the vendor.`, 'empty_response', 502);
     writeSnapshot(id, snap);
-    if (prev && !r.truncated && !prev.truncated && !(prev.count >= 50 && r.rows.length < prev.count * 0.2)) { // new / sold / repriced stones since the last refresh (the very first fetch is only a baseline)
+    if (prev && (prev.currency ?? 'USD') === cur && !r.truncated && !prev.truncated && !(prev.count >= 50 && r.rows.length < prev.count * 0.2)) { // after a currency switch the old list is in other units: this refresh is only a new baseline // new / sold / repriced stones since the last refresh (the very first fetch is only a baseline)
       try {
         const mk = effectiveMarkup(s);
-        const mapped = (x) => coerceNumbers(applyFieldMap(x.rows, s.fieldMap, x.fields, isActive(mk) ? SHOWN_PRICE : null));
+        const mapped = (x) => coerceNumbers(applyFieldMap(x.rows, s.fieldMap, x.fields, dropFor(s, mk)));
         const d = diffItems(mapped(prev), mapped(snap));
-        const n = changes.record(id, d);
+        const n = changes.record(id, d, cur);
         if (n.added || n.removed || n.repriced) log({ kind: 'changes', vendor: id, ok: true, detail: `${n.added} new, ${n.removed} gone, ${n.repriced} repriced` });
       } catch { /* history is a convenience: never fail a refresh because of it */ }
     }
@@ -874,12 +900,16 @@ export function createHub({
     if (!snap) return [];
     view(s, snap); assertPublishable(s, snap);
     const mk = effectiveMarkup(s), hide = s.pricing?.hide ?? [];
-    const pub = (it) => publish([it], mk, hide, s.fieldMap)[0];
+    const vc = vendorCurrency(s), rate = vendorRate(s)?.rate ?? 1;
+    const rateOfEvent = (e) => { const ec = e.c ?? 'USD'; return ec === vc ? rate : ec === 'USD' ? 1 : fx.rateOf(ec)?.rate ?? null; }; // an event keeps the currency it was recorded in
+    const pubWith = (it, er) => publish([toBase(it, er)], mk, hide, s.fieldMap)[0];
     const out = [];
     for (const e of changes.events(s.id)) {
-      const o = { at: e.at, type: e.type, item: pub(e.item) };
+      const er = rateOfEvent(e);
+      if (er === null) continue; // recorded in a currency that has no rate now: left out rather than guessed
+      const o = { at: e.at, type: e.type, item: pubWith(e.item, er) };
       if (e.was) {
-        const w = markupItem({ ...e.item, ...e.was }, mk);
+        const w = markupItem(toBase({ ...e.item, ...e.was }, er), mk);
         o.was = Object.fromEntries(['pricePerCarat', 'totalPrice'].filter((k) => k in e.was && k in w).map((k) => [k, w[k]]));
         if (['pricePerCarat', 'totalPrice'].every((k) => !(k in o.was) || o.was[k] === o.item[k])) continue; // rounding hid the vendor's change: nothing changed for the customer
       }
@@ -1034,6 +1064,7 @@ export function createHub({
   return {
     list, get, summary, load, problems: getProblems, create, update, archive, readDocs, saveDocs, setCredential, inspect, fetchRaw,
     getPricing: () => readPricing(), setPricing, pricingOverview, previewMarkup,
+    fx, rates: () => fx.status(), setRates: (b, o) => { try { return fx.set(b, o); } catch (e) { throw asHubError(e); } }, refreshRates: async () => { try { return await fx.refresh({ throttle: true }); } catch (e) { throw asHubError(e); } },
     historyList, historyRestore, paths: () => ({ suppliersDir, dataDir: path.dirname(snapshotDir) }),
     getStock, uploadStock, peekStock, touch, feedSources, changesFor, changeEvents, changeDaily, refresh: (id) => getStock(id, { force: true }), exportCsv, testCall, autoSetup, events: () => events, log,
     rawFields: (id) => readSnapshot(id)?.fields ?? [],

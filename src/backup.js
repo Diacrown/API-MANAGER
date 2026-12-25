@@ -52,7 +52,7 @@ export function makeBackup({ suppliersDir, dataDir, now = () => Date.now() }) {
     parts.push(...entry(name, content, mtime)); files++;
   };
   for (const r of walk(suppliersDir, '', skipped)) { const f = path.join(suppliersDir, r); add(`suppliers/${r}`, fs.readFileSync(f), fs.statSync(f).mtimeMs); }
-  for (const name of ['pricing.json', 'feed.json', 'monitor.json']) { const f = path.join(dataDir, name); try { add(name, fs.readFileSync(f), fs.statSync(f).mtimeMs); } catch { /* not created yet */ } }
+  for (const name of ['pricing.json', 'fx.json', 'feed.json', 'monitor.json']) { const f = path.join(dataDir, name); try { add(name, fs.readFileSync(f), fs.statSync(f).mtimeMs); } catch { /* not created yet */ } }
   const readme = Buffer.from(`Diacrown Stock Hub settings backup, ${new Date(now()).toISOString()}\n${skipped.length ? `\nWARNING - ${skipped.length} item(s) could NOT be included (name too long for the archive format, or a link):\n${skipped.map((x) => `  - ${x}`).join('\n')}\nCopy those by hand.\n` : ''}\nContains: suppliers/ (each vendor's supplier.json, API.md and source documents), pricing.json, feed.json, monitor.json.\nDoes NOT contain: vendor logins and keys (.env), API keys (api-keys.json) or the stock itself. Keep those backed up separately (the server's daily backup script does).\n\nTo restore: stop the hub, copy suppliers/ into the hub's suppliers folder and the .json files into its data folder, start the hub.\n`);
   add('README.txt', readme, now());
   parts.push(Buffer.alloc(1024));
