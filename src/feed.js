@@ -130,7 +130,8 @@ const matches = (it, f) => {
 };
 
 // ---------- settings + neutral names ----------
-const DEFAULT_SETTINGS = { dedupe: true, requirePrice: true, requireImage: false, requireCertificate: false };
+const DEFAULT_SETTINGS = { dedupe: true, requirePrice: true, requireImage: false, requireCertificate: false, mediaProxy: 'images' }; // mediaProxy: off | images | all (see media.js)
+const MEDIA_MODES = ['off', 'images', 'all'];
 const ALIAS_RE = /^[a-z0-9]{2,12}$/;
 const newAlias = (taken) => { for (;;) { const a = crypto.randomBytes(4).toString('hex').slice(0, 6).replace(/^\d/, (d) => 'abcdefghij'[Number(d)]); if (!taken.has(a)) return a; } };
 
@@ -143,11 +144,13 @@ export function createFeed({ hub, file }) {
     return st.aliases[id];
   };
 
-  let cache = null; // { sig, items, sources, stats }
+  let mediaIdx = null; // { sig, map } id -> links
+  const caches = new Map(); // a few merged views (one per key scope), so a scoped key and the media route do not evict each other
   function merged(scope) {
     const { peeks, skipped } = hub.feedSources(scope);
     const sig = JSON.stringify([peeks.map((p) => [p.id, p.key, aliasOf(p.id)]), st.settings]);
-    if (cache?.sig === sig) return { ...cache, peeks, skipped };
+    const hitCache = caches.get(sig);
+    if (hitCache) { caches.delete(sig); caches.set(sig, hitCache); return { ...hitCache, peeks, skipped }; } // most recently used goes last
     const dropped = { noPrice: 0, noImage: 0, noCertificate: 0, duplicates: 0 };
     const sources = peeks.map((p) => ({ source: aliasOf(p.id), count: 0, updatedAt: p.fetchedAt }));
     let items = [];
@@ -174,8 +177,10 @@ export function createFeed({ hub, file }) {
     items = items.filter((it) => (seen.has(it.id) ? false : seen.add(it.id)));
     const bySource = new Map(); for (const it of items) bySource.set(it.source, (bySource.get(it.source) ?? 0) + 1);
     for (const s of sources) s.count = bySource.get(s.source) ?? 0;
-    cache = { sig, items, sources, dropped, sorted: new Map() };
-    return { ...cache, peeks, skipped };
+    const built = { sig, items, sources, dropped, sorted: new Map(), index: { byId: null } };
+    if (caches.size >= 4) caches.delete(caches.keys().next().value);
+    caches.set(sig, built);
+    return { ...built, peeks, skipped };
   }
   const sortedBy = (c, key) => {
     let arr = c.sorted.get(key);
@@ -189,6 +194,27 @@ export function createFeed({ hub, file }) {
 
   return {
     aliasOf,
+    mediaMode: () => (MEDIA_MODES.includes(st.settings.mediaProxy) ? st.settings.mediaProxy : 'images'),
+    /** The picture / video / certificate links of a stone by its public id, for the media proxy. Built from every live vendor's own list (not from a filtered view), so a link a scoped key was given still resolves when another vendor offers the same certificate cheaper. */
+    findItem(id) {
+      const { peeks } = hub.feedSources(['*']);
+      const sig = JSON.stringify(peeks.map((p) => [p.id, p.key, aliasOf(p.id)]));
+      if (mediaIdx?.sig !== sig) {
+        const map = new Map();
+        for (const p of peeks) {
+          const alias = aliasOf(p.id);
+          for (const raw of p.items) {
+            const it = cleanItem(raw);
+            const sid = String(raw.stockId ?? it.certificateNo ?? '').trim();
+            if (!sid || !(it.imageUrl || it.videoUrl || it.certificateUrl)) continue;
+            const key = `${alias}-${sid}`;
+            if (!map.has(key)) map.set(key, { imageUrl: it.imageUrl, videoUrl: it.videoUrl, certificateUrl: it.certificateUrl });
+          }
+        }
+        mediaIdx = { sig, map };
+      }
+      return mediaIdx.map.get(id);
+    },
     /** What the public API returns for GET /api/stock. */
     query(scope, sp) {
       const q = parseQuery(sp);
@@ -231,7 +257,8 @@ export function createFeed({ hub, file }) {
     },
     setSettings(b = {}) {
       const next = { ...st.settings };
-      for (const key of Object.keys(DEFAULT_SETTINGS)) if (b[key] !== undefined) { if (typeof b[key] !== 'boolean') throw new Error(`"${key}" must be true or false`); next[key] = b[key]; }
+      if (b.mediaProxy !== undefined) { if (!MEDIA_MODES.includes(b.mediaProxy)) throw new Error('"mediaProxy" must be off, images or all'); next.mediaProxy = b.mediaProxy; }
+      for (const key of Object.keys(DEFAULT_SETTINGS).filter((k) => k !== 'mediaProxy')) if (b[key] !== undefined) { if (typeof b[key] !== 'boolean') throw new Error(`"${key}" must be true or false`); next[key] = b[key]; }
       st.settings = next; save(); return { ...next };
     },
     setAlias(id, alias) {

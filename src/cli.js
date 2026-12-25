@@ -24,6 +24,7 @@ const usage = `Usage: node src/cli.js <command>
   fetch <id> [--refresh] [--raw] [--limit=N]
                              fetch stock (cached). --raw saves the untouched supplier response to data/raw/
   serve [--open]             start the admin console + vendor API (--open also opens your browser)
+  reset-2fa                  turn two-factor login off (lost phone and recovery codes). Needs access to the server
   docs                       regenerate docs/SUPPLIERS.md`;
 
 try {
@@ -78,6 +79,11 @@ try {
       if (!local) console.log('NOTE: listening on a public interface - put HTTPS (a reverse proxy) in front of this.');
       openBrowser();
     });
+  } else if (cmd === 'reset-2fa') {
+    const f = path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), '2fa.json');
+    console.log(fs.existsSync(f) ? `Removing ${f}` : 'Two-factor login was not set up.');
+    fs.rmSync(f, { force: true });
+    console.log('Two-factor login is now off (a running hub notices within a moment, no restart needed). Sign in with the password, then turn it on again under Security.');
   } else if (cmd === 'docs') {
     const rows = hub.list().map((s) => `| ${s.name} | \`${s.id}\` | ${s.status} | ${s.protocol} | ${s.https ? 'https' : '**http (insecure)**'} | [API.md](../${s.docs}) |`);
     fs.writeFileSync(path.join(ROOT, 'docs', 'SUPPLIERS.md'),

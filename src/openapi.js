@@ -3,7 +3,7 @@ const FIELDS = {
   id: 'Unique stone id: <source>-<stock number>', source: 'Neutral name of the supplier of this stone', stockId: 'Stock number', certificateNo: 'Certificate number', lab: 'Grading lab (GIA, IGI, HRD ...)',
   shape: 'Round, Princess, Cushion, Emerald, Oval, Pear, Marquise, Radiant, Heart, Asscher ...', carat: 'Carat weight', color: 'D-Z or a fancy colour name', clarity: 'FL, IF, VVS1 ... I3',
   cut: 'Ideal / Excellent / Very Good / Good / Fair / Poor', polish: 'Same scale as cut', symmetry: 'Same scale as cut', fluorescence: 'None / Faint / Medium / Strong / Very Strong (+ colour)',
-  pricePerCarat: 'Your price per carat (markup included)', totalPrice: 'Your total price (markup included)', imageUrl: 'Picture link', videoUrl: 'Video link', certificateUrl: 'Certificate link',
+  pricePerCarat: 'Your price per carat (markup included)', totalPrice: 'Your total price (markup included)', imageUrl: 'Picture link (on this API\'s own address when the picture proxy is on)', videoUrl: 'Video link', certificateUrl: 'Certificate link',
 };
 const stone = { type: 'object', additionalProperties: true, properties: Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, { description: d, type: ['carat', 'pricePerCarat', 'totalPrice'].includes(k) ? 'number' : 'string' }])) };
 const list = (name, description, example) => ({ name, in: 'query', required: false, description, schema: { type: 'string' }, ...(example ? { example } : {}) });

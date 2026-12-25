@@ -28,7 +28,7 @@ export function isLocalRequest(req) {
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
 }
 
-export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null, audit = null, savePassword = () => {} }) {
+export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null, audit = null, twofactor = null, media = null, savePassword = () => {} }) {
   const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
   const ipOf = (req) => (env.TRUST_PROXY === '1' && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',').pop().trim() : req.socket.remoteAddress ?? '?');
 
@@ -41,6 +41,7 @@ export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null,
       if (p === '/status' && req.method === 'GET') return json(res, 200, { setupRequired: !auth.enabled });
       if (p === '/setup' && req.method === 'POST') {
         if (auth.enabled) throw new HubError('An admin password is already set', 'already_set', 409);
+        if (twofactor?.enabled) throw new HubError('Two-factor login is on. Run "node src/cli.js reset-2fa" on the server first, or set ADMIN_PASSWORD in the environment.', 'two_factor_on', 409);
         if (env.PUBLIC_BASE_URL) throw new HubError('This hub is configured for public access (PUBLIC_BASE_URL is set): set ADMIN_PASSWORD in its environment instead of using browser setup.', 'setup_disabled', 403);
         if (!isLocalRequest(req)) throw new HubError('First-time setup is only allowed from the computer the hub runs on (open http://localhost:PORT/admin/ there), or set ADMIN_PASSWORD in the environment.', 'setup_local_only', 403);
         if (req.headers['x-requested-with'] !== 'diacrown') throw new HubError('Missing X-Requested-With header', 'csrf', 403);
@@ -53,8 +54,20 @@ export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null,
       if (p === '/login' && req.method === 'POST') {
         if (!auth.enabled) throw new HubError('ADMIN_PASSWORD is not configured', 'no_admin_password', 500);
         if (auth.throttled(ipOf(req))) throw new HubError('Too many failed attempts - wait 15 minutes', 'throttled', 429);
-        const token = auth.login(ipOf(req), (await readJson(req)).password);
-        if (!token) throw new HubError('Wrong password', 'unauthorized', 401);
+        const body = await readJson(req);
+        let token;
+        if (twofactor?.enabled) {
+          if (!auth.passwordOk(ipOf(req), body.password)) throw new HubError('Wrong password', 'unauthorized', 401);
+          if (body.code === undefined || body.code === '') throw new HubError('Enter the 6-digit code from your authenticator app (or a recovery code)', 'code_required', 401);
+          const ok = twofactor.check(ipOf(req), body.code);
+          if (ok === 'throttled') throw new HubError('Too many wrong codes - wait 15 minutes', 'throttled', 429);
+          if (ok === 'unreadable') throw new HubError('The server cannot check authenticator codes right now (its two-factor data is unreadable). Use a recovery code, or ask whoever runs the server to run: node src/cli.js reset-2fa', 'two_factor_unreadable', 503);
+          if (!ok) throw new HubError('That code is not right. Codes change every 30 seconds; check your phone\'s clock.', 'wrong_code', 401);
+          token = auth.start(ipOf(req));
+        } else {
+          token = auth.login(ipOf(req), body.password);
+          if (!token) throw new HubError('Wrong password', 'unauthorized', 401);
+        }
         return json(res, 200, { ok: true }, { 'Set-Cookie': `dc_admin=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure ? '; Secure' : ''}` });
       }
       if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'diacrown') throw new HubError('Missing X-Requested-With header', 'csrf', 403);
@@ -69,6 +82,23 @@ export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null,
       if (p === '/pricing/preview' && req.method === 'POST') return json(res, 200, { item: hub.previewMarkup(await readJson(req)) });
       let m;
       if (p === '/events') return json(res, 200, { events: hub.events() });
+      if (twofactor && p === '/2fa' && req.method === 'GET') return json(res, 200, twofactor.status());
+      if (twofactor && p.startsWith('/2fa/') && req.method === 'POST') {
+        const b = await readJson(req), ip = ipOf(req);
+        const pwOk = () => { const ok = auth.confirm(ip, b.password); if (ok === 'throttled') throw new HubError('Too many failed attempts - wait 15 minutes', 'throttled', 429); if (!ok) throw new HubError('Wrong admin password', 'wrong_password', 403); };
+        const codeOk = () => { const ok = twofactor.check(ip, b.code); if (ok === 'throttled') throw new HubError('Too many wrong codes - wait 15 minutes', 'throttled', 429); if (ok === 'unreadable') throw new HubError('The server\'s two-factor data is unreadable. Run reset-2fa on the server.', 'two_factor_unreadable', 503); if (!ok) throw new HubError('That code is not right', 'wrong_code', 403); };
+        if (p === '/2fa/begin') { pwOk(); try { return json(res, 200, twofactor.begin('admin')); } catch (e) { throw new HubError(e.message, 'invalid', 409); } }
+        if (p === '/2fa/enable') {
+          let r; try { r = twofactor.enable(ip, b.code); } catch (e) { throw new HubError(e.message, 'invalid', 409); }
+          if (r === 'throttled') throw new HubError('Too many wrong codes - wait 15 minutes', 'throttled', 429);
+          if (!r) throw new HubError('That code is not right. Check that you entered the setup key exactly, and that your phone\'s clock is correct.', 'wrong_code', 403);
+          hub.log({ kind: 'admin', ok: true, detail: 'two-factor login turned on' });
+          return json(res, 200, r);
+        }
+        if (!twofactor.enabled) throw new HubError('Two-factor login is not on', 'invalid', 409);
+        if (p === '/2fa/disable') { pwOk(); codeOk(); twofactor.disable(); hub.log({ kind: 'admin', ok: true, detail: 'two-factor login turned off' }); return json(res, 200, { ok: true }); }
+        if (p === '/2fa/recovery') { pwOk(); codeOk(); return json(res, 200, { recoveryCodes: twofactor.newRecoveryCodes() }); }
+      }
       if (audit && p === '/audit' && req.method === 'GET') return json(res, 200, { entries: audit.recent(300) });
       if (p === '/backup' && req.method === 'GET') {
         const { buffer, files, skipped } = makeBackup({ ...hub.paths() });
@@ -76,7 +106,8 @@ export function createAdmin({ hub, auth, keys, env, monitor = null, feed = null,
         res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="diacrown-settings-${new Date().toISOString().slice(0, 10)}.tar.gz"`, 'Cache-Control': 'no-store' });
         return res.end(buffer);
       }
-      if (feed && p === '/feed' && req.method === 'GET') return json(res, 200, feed.overview());
+      if (feed && p === '/feed' && req.method === 'GET') return json(res, 200, { ...feed.overview(), media: media ? { enabled: media.enabled, ...(await media.stats()) } : null });
+      if (feed && media && p === '/feed/media/clear' && req.method === 'POST') { await media.clear(); return json(res, 200, { ok: true }); }
       if (feed && p === '/feed/preview' && req.method === 'GET') { try { return json(res, 200, feed.query(['*'], url.searchParams)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } }
       if (feed && p === '/feed/settings' && req.method === 'PUT') { try { feed.setSettings(await readJson(req)); } catch (e) { throw new HubError(e.message, 'invalid', 400); } return json(res, 200, feed.overview()); }
       if (feed && (m = p.match(/^\/feed\/alias\/([\w-]+)$/)) && req.method === 'PUT') { const b = await readJson(req); try { b && b.shuffle ? feed.reshuffleAlias(m[1]) : feed.setAlias(m[1], b?.alias); } catch (e) { throw new HubError(e.message, e.code ?? 'invalid', e.status ?? 400); } return json(res, 200, feed.overview()); }

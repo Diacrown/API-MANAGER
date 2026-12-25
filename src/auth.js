@@ -31,6 +31,16 @@ export function createAuth({ password, now = () => Date.now() }) {
       fails.delete(ip);
       return issue();
     },
+    /** Password only (used when a second step follows). Counts failures; does NOT start a session. Returns true or false (false also while locked out). */
+    passwordOk(ip, given) {
+      prune();
+      if (this.throttled(ip)) return false;
+      const ok = Boolean(password) && crypto.timingSafeEqual(sha(String(given ?? '')), sha(password));
+      if (!ok) { const f = fails.get(ip) ?? { count: 0 }; fails.set(ip, { count: f.count + 1, until: now() + 15 * 60_000 }); capFails(); }
+      return ok;
+    },
+    /** Everything was checked: clear the failure count and start the session. */
+    start(ip) { fails.delete(ip); return issue(); },
     /** Re-check the admin password for a sensitive action (shares the login throttle). Returns true, false, or 'throttled'. */
     confirm(ip, given) {
       prune();

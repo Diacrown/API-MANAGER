@@ -100,3 +100,6 @@ label.f { display: block; margin-bottom: 12px; } label.f > span { display: block
 .medit { display: grid; gap: 12px; } .tiers { display: grid; gap: 8px; } .tier input { width: 120px; } .tier select { width: auto; }
 .docs { max-width: 980px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; } .docs pre { overflow-x: auto; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; }
 .checks { display: grid; gap: 10px; margin: 8px 0 12px; } .check { display: flex; gap: 10px; align-items: flex-start; } .check input { width: auto; margin-top: 3px; } .check small { color: var(--muted, #64748b); }
+
+.recovery { color: #1a2233; font-size: 18px; letter-spacing: .08em; line-height: 1.7; background: #f1f4f9; border-radius: 8px; padding: 12px 16px; user-select: all; }
+.steps2 { margin: 0 0 12px 18px; padding: 0; line-height: 1.6; }

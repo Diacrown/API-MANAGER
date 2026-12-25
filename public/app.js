@@ -25,7 +25,7 @@ async function api(method, path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Signed out'); }
-  if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
+  if (!res.ok) { const e = new Error(data.message || `Request failed (${res.status})`); e.code = data.error; throw e; }
   return data;
 }
 
@@ -113,11 +113,18 @@ function showSetup() {
 function showLogin(msg) {
   state.me = null;
   const pw = inp('', { type: 'password', placeholder: 'Admin password', autocomplete: 'current-password' });
+  const code = inp('', { placeholder: '123456 or a recovery code', autocomplete: 'one-time-code', inputmode: 'text' });
+  const codeField = field('Authenticator code', code, 'The 6-digit code from your authenticator app. Lost your phone? Use one of your recovery codes.');
+  codeField.classList.add('hidden');
   const err = h('p', { class: 'hint' }, msg || '');
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault();
-    try { await api('POST', '/login', { password: pw.value }); boot(); } catch (x) { err.textContent = x.message; }
-  } }, h('h1', {}, 'Diacrown Stock Hub'), h('p', { class: 'hint' }, 'Sign in to manage vendor stock APIs.'), field('Password', pw), h('button', { class: 'btn primary', type: 'submit' }, 'Sign in'), err);
+    try { await api('POST', '/login', { password: pw.value, ...(code.value ? { code: code.value } : {}) }); boot(); }
+    catch (x) {
+      if (x.code === 'code_required' || x.code === 'wrong_code') { codeField.classList.remove('hidden'); code.focus(); }
+      err.textContent = x.code === 'code_required' ? 'Password accepted. Now enter the code from your authenticator app.' : x.message;
+    }
+  } }, h('h1', {}, 'Diacrown Stock Hub'), h('p', { class: 'hint' }, 'Sign in to manage vendor stock APIs.'), field('Password', pw), codeField, h('button', { class: 'btn primary', type: 'submit' }, 'Sign in'), err);
   mount(app, h('div', { class: 'login' }, form)); pw.focus();
 }
 
@@ -149,6 +156,7 @@ async function render() {
       h('button', { class: `nav${r.page === 'keys' ? ' active' : ''}`, onclick: () => go('#/keys') }, 'API keys'),
       h('button', { class: `nav${r.page === 'monitor' ? ' active' : ''}`, onclick: () => go('#/monitor') }, 'Auto-refresh & alerts'),
       h('button', { class: `nav${r.page === 'activity' ? ' active' : ''}`, onclick: () => go('#/activity') }, 'Activity log'),
+      h('button', { class: `nav${r.page === 'security' ? ' active' : ''}`, onclick: () => go('#/security') }, 'Security'),
       h('button', { class: 'nav', onclick: async () => { await api('POST', '/logout'); showLogin(); } }, 'Sign out')));
   mount(app, h('div', { class: 'shell' }, side, main));
   const view = main.querySelector('#view');
@@ -159,6 +167,7 @@ async function render() {
     else if (r.page === 'pricing') await pricingPage(view);
     else if (r.page === 'feed') await feedPage(view);
     else if (r.page === 'monitor') await monitorPage(view);
+    else if (r.page === 'security') await securityPage(view);
     else if (r.page === 'activity') await activityPage(view);
     else await homePage(view);
   } catch (e) { mount(view, h('div', { class: 'banner bad' }, e.message)); }
@@ -716,6 +725,10 @@ async function feedPage(view) {
     ['requireImage', 'Hide stones without a picture', 'Leave off unless your website needs a picture for every stone.'], ['requireCertificate', 'Hide stones without a certificate number', '']];
   const switches = SW.map(([key, label, help]) => { sw[key] = h('input', { type: 'checkbox', checked: o.settings[key] }); return h('label', { class: 'check' }, sw[key], h('span', {}, label, help && h('small', {}, ` — ${help}`))); });
   const saveSw = h('button', { class: 'btn primary', onclick: () => busy(saveSw, async () => { await api('PUT', '/feed/settings', Object.fromEntries(SW.map(([k]) => [k, sw[k].checked]))); toast('Saved'); reload(); }) }, 'Save');
+  const modeSel = h('select', {}, [['images', 'Pictures only (recommended)'], ['all', 'Pictures, video files and certificate files'], ['off', 'Off — link straight to the vendor']].map(([v, l]) => h('option', { value: v, selected: o.settings.mediaProxy === v }, l)));
+  const saveMode = h('button', { class: 'btn primary', onclick: () => busy(saveMode, async () => { await api('PUT', '/feed/settings', { mediaProxy: modeSel.value }); toast('Saved'); reload(); }) }, 'Save');
+  const clearCache = h('button', { class: 'btn', onclick: () => busy(clearCache, async () => { await api('POST', '/feed/media/clear'); toast('Picture cache emptied'); reload(); }) }, 'Empty the cache');
+  const mb = (n) => `${(n / 1e6).toFixed(n > 1e8 ? 0 : 1)} MB`;
   const rows = o.vendors.map((v) => {
     const a = inp(v.alias, { maxlength: '12' });
     const save = h('button', { class: 'btn', onclick: () => busy(save, async () => { await api('PUT', `/feed/alias/${v.id}`, { alias: a.value }); toast('Saved'); reload(); }) }, 'Save');
@@ -734,8 +747,13 @@ async function feedPage(view) {
   mount(view,
     h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Combined feed'), h('div', { class: 'sub' }, 'All live vendors in one clean list, under neutral supplier names. Give your website these addresses (with an API key).')), h('button', { class: 'btn', onclick: reload }, 'Refresh')),
     h('div', { class: 'card' }, h('h2', {}, 'Addresses'), link('/api/stock'), link('/api/changes'), link('/api/docs'), h('p', { class: 'hint' }, `${o.total.toLocaleString()} stones in the feed right now. Left out: ${d.noPrice.toLocaleString()} without a price, ${d.duplicates.toLocaleString()} duplicate certificates${d.noImage ? `, ${d.noImage.toLocaleString()} without a picture` : ''}${d.noCertificate ? `, ${d.noCertificate.toLocaleString()} without a certificate` : ''}.`)),
-    h('div', { class: 'card' }, h('h2', {}, 'Public supplier names'), h('p', { class: 'hint' }, 'The combined feed never shows a vendor\'s real name or id: stones carry this short name instead (2-12 lowercase letters or digits). Picture, video and certificate links still point to the vendor\'s own servers.'),
+    h('div', { class: 'card' }, h('h2', {}, 'Public supplier names'), h('p', { class: 'hint' }, 'The combined feed never shows a vendor\'s real name or id: stones carry this short name instead (2-12 lowercase letters or digits).'),
       h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Vendor', 'Status', 'Public name', 'Stones in feed'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Pictures, videos and certificates'),
+      h('p', { class: 'hint' }, 'Links to a vendor\'s own website would show partners where a stone comes from. With this on, the feed gives links on your own address instead; the hub downloads each file once, keeps a copy and serves it. Video and certificate links that are web pages (viewers) cannot be hidden this way and stay direct.'),
+      !o.media?.enabled && h('div', { class: 'banner warn' }, 'The picture proxy cannot start: the data folder is not writable.'),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Serve through this hub', modeSel)), saveMode),
+      o.media?.enabled && h('p', { class: 'hint' }, `Stored copies: ${o.media.files.toLocaleString()} files, ${mb(o.media.bytes)}. Old copies are removed automatically. `, clearCache)),
     h('div', { class: 'card' }, h('h2', {}, 'Clean-up rules'), h('div', { class: 'checks' }, switches), h('div', { class: 'row' }, saveSw)),
     h('div', { class: 'card' }, h('h2', {}, 'Try a search'), h('p', { class: 'hint' }, 'The same filters your website can use. See the API page for the full list.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, q), run), out));
 }
@@ -769,6 +787,49 @@ async function monitorPage(view) {
       h('div', { class: 'row' }, test, h('span', { class: 'hint' }, m.channels.telegram || m.channels.webhook ? '' : 'No channel is set up yet - alerts are only recorded in the list below.'))),
     h('div', { class: 'card' }, h('h2', {}, 'When to alert'), h('div', { class: 'fgrid' }, field('Failed refreshes in a row', fails, 'Alert after this many failures (once, then again when the vendor is back).'), field('Stock drop (%)', drop, 'Alert if a refresh returns this much fewer stones than before - often a partial list from the vendor.')), saveSettings),
     h('div', { class: 'card' }, h('h2', {}, 'Recent alerts'), m.alerts.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Alert', 'Details', 'Delivered'].map((x) => h('th', {}, x)))), h('tbody', {}, m.alerts.map((a) => h('tr', {}, h('td', {}, ago(a.at)), h('td', {}, a.title), h('td', { class: 'hint' }, (a.message ?? '').slice(0, 200)), h('td', {}, a.sent.length ? a.sent.join(', ') : a.errors.length ? h('span', { class: 'badge bad' }, 'failed') : 'not sent')))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
+}
+
+async function securityPage(view) {
+  const st = await api('GET', '/2fa');
+  const body = h('div');
+  const statusCard = h('div', { class: 'card' });
+  const codesCard = (codes, intro) => h('div', { class: 'card' }, h('h2', {}, 'Your recovery codes'), h('p', { class: 'hint' }, intro),
+    h('pre', { class: 'recovery' }, codes.join('\n')),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => copy(codes.join('\n')) }, 'Copy'), h('button', { class: 'btn primary', onclick: reload }, 'I have saved them')));
+  const pwIn = inp('', { type: 'password', placeholder: 'Admin password', autocomplete: 'current-password' });
+  const codeIn = inp('', { placeholder: '6-digit code', autocomplete: 'one-time-code' });
+  const start = h('button', { class: 'btn primary', onclick: () => busy(start, async () => {
+    const r = await api('POST', '/2fa/begin', { password: pwIn.value });
+    const spaced = r.secret.match(/.{1,4}/g).join(' ');
+    const confirmIn = inp('', { placeholder: '6-digit code', autocomplete: 'one-time-code' });
+    const go2 = h('button', { class: 'btn primary', onclick: () => busy(go2, async () => {
+      const c = await api('POST', '/2fa/enable', { code: confirmIn.value });
+      statusCard.classList.add('hidden');
+      mount(body, h('div', { class: 'banner info' }, 'Two-factor login is now on.'), codesCard(c.recoveryCodes, 'Keep these somewhere safe, such as your password manager. Each works once and is your only way in if you lose your phone. They are shown only now.'));
+    }) }, 'Turn on');
+    statusCard.classList.add('hidden');
+    mount(body, h('div', { class: 'card' }, h('h2', {}, 'Set up your authenticator app'),
+      h('ol', { class: 'steps2' },
+        h('li', {}, 'Install an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy or 1Password all work).'),
+        h('li', {}, 'In the app choose "Add account" → "Enter a setup key" and type this key (spaces do not matter). Account name: Diacrown Stock Hub, type: time-based.'),
+        h('li', {}, 'Type the 6-digit code the app now shows, to prove it works.')),
+      h('pre', { class: 'recovery' }, spaced), h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => copy(r.secret) }, 'Copy key')),
+      field('Code from the app', confirmIn), go2));
+  }) }, 'Set up');
+  const dis = h('button', { class: 'btn danger', onclick: () => busy(dis, async () => {
+    if (!await confirmBox('Turn off two-factor login?', 'Signing in will need only the password again.', 'Turn off')) return;
+    await api('POST', '/2fa/disable', { password: pwIn.value, code: codeIn.value }); toast('Two-factor login is off'); reload();
+  }) }, 'Turn off');
+  const regen = h('button', { class: 'btn', onclick: () => busy(regen, async () => {
+    const c = await api('POST', '/2fa/recovery', { password: pwIn.value, code: codeIn.value });
+    statusCard.classList.add('hidden');
+    mount(body, codesCard(c.recoveryCodes, 'The old codes no longer work. Keep these somewhere safe; each works once.'));
+  }) }, 'Make new recovery codes');
+  mount(statusCard, h('h2', {}, 'Two-factor login ', h('span', { class: `badge ${st.enabled ? 'ok' : 'warn'}` }, st.enabled ? 'on' : 'off')),
+    h('p', { class: 'hint' }, st.enabled ? `Signing in needs your password and a code from your authenticator app. ${st.recoveryLeft} recovery code${st.recoveryLeft === 1 ? '' : 's'} left.` : 'Recommended once the hub is on the internet. With it, a stolen or guessed password alone cannot open the console.'),
+    field('Admin password', pwIn, 'Needed for every change on this page.'),
+    st.enabled ? h('div', {}, field('Current code from the app', codeIn), h('div', { class: 'row' }, regen, dis)) : h('div', { class: 'row' }, start));
+  mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Security'), h('div', { class: 'sub' }, 'Protect the console with a second step at sign-in.'))), statusCard, body);
 }
 
 async function activityPage(view) {

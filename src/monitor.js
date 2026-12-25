@@ -42,7 +42,7 @@ export const checkedLookup = (lookup = dns.lookup) => (host, opts, cb) => {
   if (typeof opts === 'function') { cb = opts; opts = {}; }
   lookup(host, { ...opts, all: true }, (err, addrs) => {
     if (err) return cb(err);
-    if (!addrs?.length || addrs.some((a) => isPrivateIp(a.address))) return cb(new Error('The webhook address must resolve to a public website'));
+    if (!addrs?.length || addrs.some((a) => isPrivateIp(a.address))) return cb(new Error('That address must resolve to a public website'));
     return opts.all ? cb(null, addrs) : cb(null, addrs[0].address, addrs[0].family);
   });
 };

@@ -83,6 +83,9 @@ That moves your vendor logins, edits to vendors, markup, API keys and cached sto
 * **Update to the latest version:** `sudo sh ~/api-manager/deploy/update.sh` (it downloads as you and rebuilds as root)
 * **Logs:** `sudo docker compose logs -f hub` (from the deploy folder).
 * **Security you now have:** the hub is never exposed directly (only Caddy on 80/443), https certificates renew themselves, firewall + fail2ban + automatic security updates, a second console login, vendor logins only on the server's disk.
+* **Two-factor login (do this on day one):** open the console → **Security** → enter your admin password → **Set up** → add the setup key to an authenticator app (Google/Microsoft Authenticator, Authy, 1Password) → type the first code → save the 8 recovery codes in your password manager. From then on sign-in needs the password and a code.
+* **Lost phone *and* recovery codes?** On the server: `cd ~/api-manager/deploy && sudo docker compose exec hub node src/cli.js reset-2fa`, then sign in with the password and set it up again.
+* **Picture links:** the combined feed serves pictures from your own domain (Combined feed → *Pictures, videos and certificates*), so partners never see the vendor's website. Pictures are downloaded once and cached under `data/media` (limited to about 1.5 GB, old ones expire after a week; it is not part of the daily backup). If you put a CDN in front, `/api/media/...` links may be cached freely: they need no key and never change.
 * **Do these too:** MFA on AWS and GitHub, never use the AWS root user for daily work, rotate the passwords/tokens that were shared in chat (Glow Star, Shree Krishna, Akarsh), keep SSH restricted to your IP.
 
 ## Growing 10x
