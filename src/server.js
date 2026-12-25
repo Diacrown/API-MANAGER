@@ -13,7 +13,8 @@ import { createMonitor } from './monitor.js';
 import { createFeed, QueryError } from './feed.js';
 import { openApi, docsPage } from './openapi.js';
 import { createAudit } from './audit.js';
-import { createTwoFactor } from './twofactor.js';
+import { createTwoFactorStore } from './twofactor.js';
+import { createUsers } from './users.js';
 import { createMedia } from './media.js';
 import { createVault } from './vault.js';
 
@@ -32,7 +33,9 @@ export function createServer({
   monitor = createMonitor({ hub, env, envFile, file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'monitor.json') }),
   audit = createAudit({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'audit.log') }),
   feed = createFeed({ hub, file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'feed.json') }),
-  twofactor = createTwoFactor({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), '2fa.json'), vaultSecret: process.env.KEY_VAULT_SECRET ?? '' }),
+  twofactors = createTwoFactorStore({ dir: process.env.DATA_DIR || path.join(ROOT, 'data'), vaultSecret: process.env.KEY_VAULT_SECRET ?? '' }),
+  twofactor = twofactors.for('owner'),
+  users = createUsers({ file: path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), 'users.json') }),
   media = null,
 } = {}) {
   if (!media) { // picture proxy: signed links, files cached under <data>/media
@@ -43,7 +46,7 @@ export function createServer({
   }
   if (!media.enabled && feed.mediaMode() !== 'off') console.warn('Picture proxy is unavailable (the data folder is not writable): picture links are left OUT of the public feed rather than exposing vendor addresses.');
   const auth = createAuth({ password: env.ADMIN_PASSWORD });
-  const admin = createAdmin({ hub, auth, keys, env, monitor, feed, audit, twofactor, media, savePassword: (pw) => { if (envFile) writeEnvVar(envFile, 'ADMIN_PASSWORD', pw); env.ADMIN_PASSWORD = pw; } });
+  const admin = createAdmin({ hub, auth, keys, env, monitor, feed, audit, twofactor, twofactors, users, media, savePassword: (pw) => { if (envFile) writeEnvVar(envFile, 'ADMIN_PASSWORD', pw); env.ADMIN_PASSWORD = pw; } });
   // Per-key request limit (a runaway script or a leaked key cannot hammer the hub): API_RATE_LIMIT_PER_MINUTE, default 300, 0 = off.
   const rawLimit = String(env.API_RATE_LIMIT_PER_MINUTE ?? '').trim();
   const limitPerMin = rawLimit === '' ? 300 : /^\d{1,6}$/.test(rawLimit) ? Number(rawLimit) : (console.warn(`API_RATE_LIMIT_PER_MINUTE="${rawLimit}" is not a whole number - using 300`), 300);
@@ -71,6 +74,7 @@ export function createServer({
 
   const handle = async (req, res) => {
     let url;
+    if (typeof req.url !== 'string' || !/^\/(?!\/)/.test(req.url)) return send(res, 400, { error: 'bad_request', message: 'Malformed request target' }); // "//host/path" would otherwise be read as a host plus a path that a proxy rule for /admin does not match
     try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'bad_request', message: 'Malformed URL' }); }
     if (req.headers['x-forwarded-proto'] === 'https' || env.COOKIE_SECURE === '1' || /^https:/i.test(env.PUBLIC_BASE_URL ?? '')) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
     if (url.pathname === '/') { res.writeHead(302, { Location: '/admin/' }); return res.end(); }

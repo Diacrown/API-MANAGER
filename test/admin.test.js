@@ -295,7 +295,7 @@ test('reveal throttle is separate from login; a non-object body is a clean error
   const k = (await t.call('POST', '/admin/api/keys', { label: 'x' })).body;
   for (let i = 0; i < 5; i++) await fetch(t.base + '/admin/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'diacrown' }, body: JSON.stringify({ password: 'bad' + i }) });
   assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: 'pw-test' })).status, 200, 'failed logins do not block reveal');
-  const nul = await t.call('POST', `/admin/api/keys/${k.id}/reveal`, null); assert.equal(nul.status, 403); assert.ok(!/Cannot read/.test(JSON.stringify(nul.body)));
+  const nul = await t.call('POST', `/admin/api/keys/${k.id}/reveal`, null); assert.equal(nul.status, 400, 'a body that is not a JSON object is a clean 400'); assert.ok(!/Cannot read/.test(JSON.stringify(nul.body)));
   assert.equal((await t.call('POST', `/admin/api/keys/${k.id}/reveal`, { password: ['pw-test'] })).status, 403, 'password must be a string');
   t.close();
 });

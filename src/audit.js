@@ -6,7 +6,7 @@ const MAX_BYTES = 5_000_000;
 export function createAudit({ file, now = () => Date.now() }) {
   const recent = new Map(); // identical entries (same address, action and result) within a minute are kept once, so a flood cannot push real history out
   const append = (entry) => {
-    const k = `${entry.ip}|${entry.method}|${entry.path}|${entry.status}`, t = now();
+    const k = `${entry.ip}|${entry.user ?? ''}|${entry.tried ?? ''}|${entry.method}|${entry.path}|${entry.status}`, t = now();
     if (recent.has(k) && t - recent.get(k) < 60_000) return;
     if (recent.size > 500) recent.clear();
     recent.set(k, t);

@@ -7,7 +7,8 @@ import { parsePayload } from './parse.js';
 import { suggestMapping, normName, PRICE_WORDS } from './mapping.js';
 import { writeEnvVar } from './envfile.js';
 import { createChangeStore, diffItems } from './changes.js';
-import { parseCsv, CsvError } from './csv.js';
+import { parseCsv, decodeText, CsvError } from './csv.js';
+import { parseXlsx, isXlsx, isOldExcel } from './xlsx.js';
 import { fetchRest, buildRequest, buildLoginRequest, previewRequest, restRefs, firstPage, HEADER_RE, PARAM_RE, BLOCKED_HEADERS } from './rest.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +20,7 @@ const RESERVED_ENV = new Set(['ALERT_WEBHOOK_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGR
 const RESERVED_PREFIX = /^(NODE_|NPM_|AWS_|AZURE_|GOOGLE_|GCP_|GCLOUD_|GITHUB_|GH_|ANTHROPIC_|OPENAI_|SSH_|LD_|KUBE|DOCKER_|CLAUDE|HTTP_?PROXY|HTTPS_?PROXY|NO_PROXY|SSL_|SYSTEMROOT|WINDIR|PROGRAM|APPDATA|LOCALAPPDATA|USERPROFILE|COMPUTERNAME)/;
 export const isReservedEnv = (n) => typeof n !== 'string' || RESERVED_ENV.has(n) || RESERVED_PREFIX.test(n); // anything that is not plain text is refused (an array would slip past the checks and coerce to a name later)
 const STATUSES = ['unverified', 'live', 'paused', 'retired'];
-const PROTOCOLS = ['soap-1.1', 'rest', 'upload']; // upload = no API: stock arrives as a CSV file uploaded in the console
+const PROTOCOLS = ['soap-1.1', 'rest', 'upload']; // upload = no API: stock arrives as an Excel or CSV file uploaded in the console
 const AUTH_TYPES = ['none', 'bearer', 'basic', 'header', 'query', 'login'];
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PAGING = ['none', 'page', 'offset', 'next'];
@@ -353,7 +354,7 @@ export function createHub({
     const PFX = (/^\d/.test(cfg.id) ? 'V_' : '') + cfg.id.toUpperCase().replace(/-/g, '_');
     const base = { id: cfg.id, name: cfg.id, status: 'unverified', protocol, endpoint: '', response: { recordPath: null }, fieldMap: {}, cache: { ttlSeconds: 900 }, timeoutSeconds: 120, notes: [] };
     if (protocol === 'upload') {
-      base.setup = [{ text: 'On the Overview tab, choose this vendor\'s stock file (CSV) and click Upload. Excel files: use File > Save As > CSV first.' }, { text: 'Open the Field mapping tab, check the fields and choose the price column. Save the mapping.' }, { text: 'Set the status to Live on the Overview tab once the stock looks right.' }, { text: 'Set a markup on the Pricing page when the mapping is final.' }, { text: 'Each time the vendor sends a new file, upload it again: the stock is replaced and the changes (new / sold / repriced) are recorded.' }];
+      base.setup = [{ text: 'On the Overview tab, choose this vendor\'s stock file (Excel .xlsx or CSV) and click Upload.' }, { text: 'Open the Field mapping tab, check the fields and choose the price column. Save the mapping.' }, { text: 'Set the status to Live on the Overview tab once the stock looks right.' }, { text: 'Set a markup on the Pricing page when the mapping is final.' }, { text: 'Each time the vendor sends a new file, upload it again: the stock is replaced and the changes (new / sold / repriced) are recorded.' }];
     } else if (protocol === 'soap-1.1') {
       Object.assign(base, { wsdl: '', soap: { namespace: 'http://tempuri.org/', operation: 'GetStock', soapAction: '', resultElement: '' },
         params: [{ name: 'username', env: `${PFX}_USERNAME` }, { name: 'password', env: `${PFX}_PASSWORD` }] });
@@ -380,7 +381,7 @@ export function createHub({
     fs.mkdirSync(path.join(dirOf(s.id), 'source'), { recursive: true });
     saveConfig(s);
     const how = protocol === 'upload'
-      ? `## How stock arrives\n\nNo API: the vendor sends a stock file (CSV). It is uploaded in the admin console (Overview tab) and replaces the previous list.\n\n## Response format\n\n`
+      ? `## How stock arrives\n\nNo API: the vendor sends a stock file (Excel or CSV). It is uploaded in the admin console (Overview tab) and replaces the previous list.\n\n## Response format\n\n`
       : protocol === 'rest'
       ? `## Request
 
@@ -800,17 +801,21 @@ export function createHub({
       throw e;
     }
   }
-  /** A vendor without an API: its stock file (CSV text) replaces the current list. A first upload also suggests the field mapping. */
-  function uploadStock(id, text) {
+  /** A vendor without an API: its stock file (Excel .xlsx, or CSV as text or bytes) replaces the current list. A first upload also suggests the field mapping. */
+  function uploadStock(id, input, { sheet } = {}) {
     const s = get(id);
     if (s.protocol !== 'upload') throw new HubError(`${s.name} is fetched from its API - uploads are only for vendors without one`, 'invalid', 400);
-    let parsed;
-    try { parsed = parseCsv(text); } catch (e) { if (e instanceof CsvError) throw new HubError(e.message, 'invalid', 400); throw e; }
+    let parsed, format = 'csv';
+    try {
+      if (Buffer.isBuffer(input) && isXlsx(input)) { parsed = parseXlsx(input, { sheet }); format = 'xlsx'; }
+      else if (Buffer.isBuffer(input) && isOldExcel(input)) throw new CsvError('This looks like an old Excel file (.xls) or a password-protected workbook. In Excel remove any password, choose File > Save As > Excel Workbook (.xlsx) (or CSV), and upload that.');
+      else parsed = parseCsv(Buffer.isBuffer(input) ? decodeText(input) : input);
+    } catch (e) { if (e instanceof CsvError) throw new HubError(e.message, 'invalid', 400); throw e; }
     const t0 = now();
-    const snap = commit(s, { rows: parsed.rows, format: 'csv', pages: 1, truncated: false, fields: parsed.columns });
+    const snap = commit(s, { rows: parsed.rows, format, pages: 1, truncated: false, fields: parsed.columns });
     if (!Object.keys(s.fieldMap ?? {}).length) { const m = suggestMapping(snap.fields); if (Object.keys(m).length) { s.fieldMap = m; saveConfig(s); } }
-    log({ kind: 'upload', vendor: id, ok: true, detail: `${snap.count} stones from a CSV file (${parsed.columns.length} columns)`, ms: now() - t0 });
-    return { ...summary(get(id)), count: snap.count, columns: parsed.columns.length };
+    log({ kind: 'upload', vendor: id, ok: true, detail: `${snap.count} stones from ${format === 'xlsx' ? `an Excel file (sheet "${parsed.sheet}")` : 'a CSV file'} (${parsed.columns.length} columns)`, ms: now() - t0 });
+    return { ...summary(get(id)), count: snap.count, columns: parsed.columns.length, ...(format === 'xlsx' ? { sheet: parsed.sheet, sheets: parsed.sheets } : {}) };
   }
 
   /** Cached stock: fresh snapshot if within TTL, else live fetch; falls back to a stale snapshot if the supplier is down. */

@@ -98,7 +98,7 @@ window.addEventListener('hashchange', () => state.me && render());
 // ---------- first-run setup ----------
 function showSetup() {
   state.me = null;
-  const pw = inp('', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
+  const pw = inp('', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 12 characters' });
   const pw2 = inp('', { type: 'password', autocomplete: 'new-password', placeholder: 'Repeat the password' });
   const err = h('p', { class: 'hint' }, '');
   const form = h('form', { onsubmit: async (e) => {
@@ -112,20 +112,21 @@ function showSetup() {
 // ---------- login ----------
 function showLogin(msg) {
   state.me = null;
-  const pw = inp('', { type: 'password', placeholder: 'Admin password', autocomplete: 'current-password' });
+  const user = inp('', { placeholder: 'Leave empty if you are the owner', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const pw = inp('', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
   const code = inp('', { placeholder: '123456 or a recovery code', autocomplete: 'one-time-code', inputmode: 'text' });
   const codeField = field('Authenticator code', code, 'The 6-digit code from your authenticator app. Lost your phone? Use one of your recovery codes.');
   codeField.classList.add('hidden');
   const err = h('p', { class: 'hint' }, msg || '');
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault();
-    try { await api('POST', '/login', { password: pw.value, ...(code.value ? { code: code.value } : {}) }); boot(); }
+    try { await api('POST', '/login', { password: pw.value, ...(user.value.trim() ? { username: user.value.trim() } : {}), ...(code.value ? { code: code.value } : {}) }); boot(); }
     catch (x) {
       if (x.code === 'code_required' || x.code === 'wrong_code') { codeField.classList.remove('hidden'); code.focus(); }
       err.textContent = x.code === 'code_required' ? 'Password accepted. Now enter the code from your authenticator app.' : x.message;
     }
-  } }, h('h1', {}, 'Diacrown Stock Hub'), h('p', { class: 'hint' }, 'Sign in to manage vendor stock APIs.'), field('Password', pw), codeField, h('button', { class: 'btn primary', type: 'submit' }, 'Sign in'), err);
-  mount(app, h('div', { class: 'login' }, form)); pw.focus();
+  } }, h('h1', {}, 'Diacrown Stock Hub'), h('p', { class: 'hint' }, 'Sign in to manage vendor stock APIs.'), field('Username', user, 'Team members: your username. The owner leaves this empty.'), field('Password', pw), codeField, h('button', { class: 'btn primary', type: 'submit' }, 'Sign in'), err);
+  mount(app, h('div', { class: 'login' }, form)); user.focus();
 }
 
 // ---------- shell ----------
@@ -140,22 +141,26 @@ async function refreshVendors() { const r = await api('GET', '/vendors'); state.
 async function render() {
   try { await refreshVendors(); } catch (e) { if (!state.me) return; fail(e); state.vendors = []; state.problems = []; }
   const r = route();
+  const can = state.me.can ?? {};
+  document.body.classList.toggle('readonly', !can.write);
   const main = h('main', { class: 'main' }, h('div', { class: 'wrap', id: 'view' }));
   const side = h('aside', { class: 'side' },
     h('div', { class: 'brand' }, h('i'), 'Diacrown Stock Hub'),
+    h('div', { class: 'who' }, h('b', {}, state.me.user?.name ?? 'Owner'), h('span', { class: `badge role-${state.me.user?.role ?? 'owner'}` }, state.me.user?.role ?? 'owner')),
     h('h4', {}, 'Vendors'),
     h('div', { class: 'list' },
       state.vendors.map((v) => h('button', { class: `nav${r.id === v.id ? ' active' : ''}`, onclick: () => go(`#/vendor/${v.id}`) },
         h('span', { class: `dot ${v.credentials.some((c) => c.primary && !c.set) ? 'bad' : v.status}` }), h('span', { class: 'grow' }, v.name))),
       !state.vendors.length && h('p', { class: 'hint nav' }, 'No vendors yet'),
-      h('button', { class: 'nav', onclick: () => go('#/new') }, h('span', {}, '＋'), h('span', { class: 'grow' }, 'Add vendor'))),
+      can.write && h('button', { class: 'nav', onclick: () => go('#/new') }, h('span', {}, '＋'), h('span', { class: 'grow' }, 'Add vendor'))),
     h('div', { class: 'foot' },
       h('button', { class: `nav${r.page === 'home' ? ' active' : ''}`, onclick: () => go('#/home') }, 'Dashboard'),
       h('button', { class: `nav${r.page === 'feed' ? ' active' : ''}`, onclick: () => go('#/feed') }, 'Combined feed'),
       h('button', { class: `nav${r.page === 'pricing' ? ' active' : ''}`, onclick: () => go('#/pricing') }, 'Pricing & markup'),
-      h('button', { class: `nav${r.page === 'keys' ? ' active' : ''}`, onclick: () => go('#/keys') }, 'API keys'),
+      can.keys && h('button', { class: `nav${r.page === 'keys' ? ' active' : ''}`, onclick: () => go('#/keys') }, 'API keys'),
       h('button', { class: `nav${r.page === 'monitor' ? ' active' : ''}`, onclick: () => go('#/monitor') }, 'Auto-refresh & alerts'),
       h('button', { class: `nav${r.page === 'activity' ? ' active' : ''}`, onclick: () => go('#/activity') }, 'Activity log'),
+      can.users && h('button', { class: `nav${r.page === 'team' ? ' active' : ''}`, onclick: () => go('#/team') }, 'Team & roles'),
       h('button', { class: `nav${r.page === 'security' ? ' active' : ''}`, onclick: () => go('#/security') }, 'Security'),
       h('button', { class: 'nav', onclick: async () => { await api('POST', '/logout'); showLogin(); } }, 'Sign out')));
   mount(app, h('div', { class: 'shell' }, side, main));
@@ -164,12 +169,14 @@ async function render() {
     if (r.page === 'vendor') await vendorPage(view, r.id, r.tab);
     else if (r.page === 'new') newVendorPage(view);
     else if (r.page === 'keys') await keysPage(view);
+    else if (r.page === 'team') await teamPage(view);
     else if (r.page === 'pricing') await pricingPage(view);
     else if (r.page === 'feed') await feedPage(view);
     else if (r.page === 'monitor') await monitorPage(view);
     else if (r.page === 'security') await securityPage(view);
     else if (r.page === 'activity') await activityPage(view);
     else await homePage(view);
+    if (!can.write) view.prepend(h('div', { class: 'banner info' }, can.upload ? 'Your role can look at everything and upload vendors\' stock files. Other changes are not allowed.' : 'Your role is read-only: you can look around, but changes are not allowed.'));
   } catch (e) { mount(view, h('div', { class: 'banner bad' }, e.message)); }
 }
 
@@ -207,17 +214,19 @@ function setupCard(v) {
 }
 
 // ---------- dashboard ----------
+/** The API-key list, or null for roles that may not see it (the pages then simply leave out the key counts and nudges). */
+const loadKeys = async () => (state.me.can?.keys ? api('GET', '/keys') : null);
 async function homePage(view) {
-  const keys = await api('GET', '/keys');
+  const keys = await loadKeys();
   const live = state.vendors.filter((v) => v.status === 'live').length;
   mount(view,
     h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Dashboard'), h('div', { class: 'sub' }, 'Every vendor stock feed, in one place.'))),
     h('div', { class: 'grid g3' },
       stat('Vendors', state.vendors.length, `${live} live`),
-      stat('API keys', keys.keys.length + (keys.legacyEnvKey ? 1 : 0), 'for your website & partners'),
+      keys && stat('API keys', keys.keys.length + (keys.legacyEnvKey ? 1 : 0), 'for your website & partners'),
       stat('Items cached', state.vendors.reduce((n, v) => n + (v.lastFetch?.count ?? 0), 0).toLocaleString(), 'across all vendors')),
     state.problems?.length > 0 && h('div', { class: 'banner bad' }, h('strong', {}, 'Some vendor files are broken and were skipped: '), state.problems.map((x) => h('div', { class: 'mono' }, x.error))),
-    !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet — the public feed links return 401 until you ', h('a', { href: '#/keys' }, 'create a key'), '.'),
+    keys && !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet — the public feed links return 401 until you ', h('a', { href: '#/keys' }, 'create a key'), '.'),
     state.vendors.length > 0 && h('div', { class: 'card' }, h('h2', {}, 'Setup checklist — what to do for each vendor'),
       h('p', { class: 'hint' }, 'Follow the steps in order. “Credentials” and “live” tick themselves; tick the others by hand once you have done them.'),
       state.vendors.map((v) => {
@@ -241,7 +250,7 @@ const stat = (k, v, s) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k
 
 // ---------- new vendor ----------
 function newVendorPage(view) {
-  const protocol = h('select', {}, [['soap-1.1', 'SOAP web service (.NET .asmx)'], ['rest', 'REST / HTTP (JSON, XML or CSV)'], ['upload', 'No API — I upload the vendor\'s CSV stock file']].map(([v, l]) => h('option', { value: v }, l)));
+  const protocol = h('select', {}, [['soap-1.1', 'SOAP web service (.NET .asmx)'], ['rest', 'REST / HTTP (JSON, XML or CSV)'], ['upload', 'No API — I upload the vendor\'s Excel / CSV stock file']].map(([v, l]) => h('option', { value: v }, l)));
   const f = { id: inp('', { placeholder: 'e.g. akarsh-exports' }), name: inp(''), endpoint: inp('', { placeholder: 'https://vendor.com/Service.asmx' }), wsdl: inp('', { placeholder: 'https://vendor.com/Service.asmx?WSDL' }), op: inp('GetStock'), ping: inp('HelloWorld'),
     auth: h('select', {}, [['none', 'None'], ['bearer', 'Bearer token'], ['basic', 'Username + password (Basic)'], ['header', 'API key in a header'], ['query', 'API key in the URL']].map(([v, l]) => h('option', { value: v }, l))),
     authName: inp('', { placeholder: 'e.g. X-API-Key' }), method: h('select', {}, ['GET', 'POST'].map((m) => h('option', { value: m }, m))) };
@@ -282,7 +291,7 @@ const reload = () => render();
 // -- overview
 async function overview(body, d, id) {
   const s = d.summary;
-  const keys = await api('GET', '/keys');
+  const keys = await loadKeys();
   const steps = h('div');
   const setup = setupCard(s);
   const run = h('button', { class: 'btn primary', onclick: () => busy(run, async () => {
@@ -294,32 +303,34 @@ async function overview(body, d, id) {
     refreshVendors();
   }) }, 'Run auto-setup');
   const uploadCard = () => {
-    const file = h('input', { type: 'file', accept: '.csv,.txt,.tsv,text/csv,text/plain' });
+    const file = h('input', { type: 'file', accept: '.xlsx,.csv,.txt,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain' });
+    const sheetIn = inp('', { placeholder: 'first sheet' });
     const status = h('select', {}, ['unverified', 'live', 'paused', 'retired'].map((x) => h('option', { value: x, selected: x === s.status }, x)));
     const note = h('p', { class: 'hint' });
-    const up = h('button', { class: 'btn primary', onclick: () => busy(up, async () => {
+    const up = h('button', { class: `btn primary${state.me.can?.upload ? ' keep' : ''}`, onclick: () => busy(up, async () => {
       const f = file.files[0];
       if (!f) { toast('Choose a file first', true); return; }
       if (f.size > 15_000_000) { toast('The file is larger than 15 MB. Split it, or remove columns you do not need.', true); return; }
-      const res = await fetch(`/admin/api/vendors/${id}/upload`, { method: 'POST', headers: { 'Content-Type': 'text/csv', 'X-Requested-With': 'diacrown' }, body: await f.text() });
+      const res = await fetch(`/admin/api/vendors/${id}/upload${sheetIn.value.trim() ? `?sheet=${encodeURIComponent(sheetIn.value.trim())}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Requested-With': 'diacrown' }, body: await f.arrayBuffer() });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { showLogin(); return; }
       if (!res.ok) throw new Error(data.message || `Upload failed (${res.status})`);
-      toast(`${data.count.toLocaleString()} stones loaded`); refreshVendors(); reload();
+      toast(`${data.count.toLocaleString()} stones loaded${data.sheet ? ` from sheet "${data.sheet}"` : ''}`); refreshVendors(); reload();
     }) }, 'Upload file');
     const saveStatus = h('button', { class: 'btn', onclick: () => busy(saveStatus, async () => { await api('PUT', `/vendors/${id}`, { status: status.value }); toast('Saved'); refreshVendors(); reload(); }) }, 'Save status');
     return h('div', { class: 'card' }, h('h2', {}, 'Stock file'),
-      h('p', { class: 'hint' }, 'This vendor has no API. Upload the file it sends you (CSV; for Excel use File > Save As > CSV). The new file replaces the current stock, and new / sold / repriced stones are recorded. ', s.lastFetch ? `Current stock: ${s.lastFetch.count.toLocaleString()} stones, uploaded ${ago(s.lastFetch.at)}.` : 'Nothing uploaded yet.'),
-      h('div', { class: 'row' }, file, up), note,
+      h('p', { class: 'hint' }, 'This vendor has no API. Upload the file it sends you (Excel .xlsx or CSV). The new file replaces the current stock, and new / sold / repriced stones are recorded. If an Excel file has several sheets, the first visible one is read unless you type the sheet name below. ', s.lastFetch ? `Current stock: ${s.lastFetch.count.toLocaleString()} stones, uploaded ${ago(s.lastFetch.at)}.` : 'Nothing uploaded yet.'),
+      h('div', { class: 'row' }, file, up), h('div', { class: 'row narrow' }, field('Excel sheet name (optional)', sheetIn)), note,
       h('div', { class: 'row' }, field('Status', status, 'Only live vendors appear in the combined feed.'), saveStatus));
   };
   const historyCard = () => {
+    if (!state.me.can?.history) return null; // earlier versions can hold old secrets: managers and above only
     const box = h('div', { class: 'hint' }, 'Loading...');
     const restore = (v) => async () => {
       if (!window.confirm('Restore this vendor\'s settings to the version of ' + v.when + '? The current settings are kept in the list, so you can undo this.')) return;
       try { await api('POST', `/vendors/${id}/history`, { at: v.at }); toast('Settings restored'); refreshVendors(); reload(); } catch (e) { toast(e.message, true); }
     };
-    api('GET', `/vendors/${id}/history`).then(({ versions }) => {
+    (state.me.can?.history ? api('GET', `/vendors/${id}/history`) : Promise.resolve({ versions: [] })).then(({ versions }) => {
       if (!versions.length) { mount(box, 'No earlier versions yet - each change you save is kept here.'); return; }
       const rows = versions.slice(0, 10).map((v) => h('tr', {}, h('td', {}, v.when), h('td', {}, h('button', { class: 'btn small', onclick: restore(v) }, 'Restore'))));
       mount(box, h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('tbody', {}, rows))));
@@ -348,7 +359,7 @@ async function overview(body, d, id) {
 
     historyCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Live API links'), h('p', { class: 'hint' }, 'Your website and partners call these — never the vendor directly. Send an API key in the ', h('code', {}, 'x-api-key'), ' header.'),
-      !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet. ', h('a', { href: '#/keys' }, 'Create one')),
+      keys && !keys.keys.length && !keys.legacyEnvKey && h('div', { class: 'banner warn' }, 'No API keys yet. ', h('a', { href: '#/keys' }, 'Create one')),
       field('Public base URL of this hub', baseIn, 'Defaults to the address you are using now; set PUBLIC_BASE_URL on the server to fix it.'), links, snippets));
 }
 
@@ -592,7 +603,7 @@ function showKey(k) {
     } catch (e) { toast(e.message, true); }
   };
   const reveal = h('button', { class: 'btn primary', onclick: () => go() }, 'Show key');
-  modal(`API key: ${k.label}`, h('div', {}, h('p', { class: 'hint' }, 'Enter your admin password to show this key.'), field('Admin password', pw), out), (close) => [h('button', { class: 'btn', onclick: close }, 'Close'), reveal]);
+  modal(`API key: ${k.label}`, h('div', {}, h('p', { class: 'hint' }, 'Enter your password to show this key.'), field('Admin password', pw), out), (close) => [h('button', { class: 'btn', onclick: close }, 'Close'), reveal]);
   pw.focus();
 }
 async function keysPage(view) {
@@ -611,7 +622,7 @@ async function keysPage(view) {
     h('div', { class: 'card' }, h('h2', {}, 'New key'), h('div', { class: 'fgrid' }, field('Label', label), h('div', {}, h('span', { class: 'hint' }, 'Limit to vendors (none ticked = all)'), checks)), h('label', { class: 'check' }, feedOnly, h('span', {}, 'Combined feed only', h('small', {}, ' — recommended for your website and partners: they can use /api/stock and /api/changes but never see vendor names or per-vendor lists.'))), create),
     h('div', { class: 'card' }, h('h2', {}, 'Existing keys'), keys.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Label', 'Key', 'Vendors', 'Created', 'Last used', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, keys.map((k) => h('tr', {}, h('td', {}, k.label), h('td', {}, h('code', {}, `${k.prefix}…`)), h('td', {}, (k.vendors.includes('*') ? 'All' : k.vendors.join(', ')) + (k.feedOnly ? ' · feed only' : '')), h('td', {}, ago(k.createdAt)), h('td', {}, ago(k.lastUsedAt)),
-        h('td', {}, k.revealable ? h('button', { class: 'btn small', onclick: () => showKey(k) }, 'Show key') : h('span', { class: 'hint', title: 'Created before keys could be shown again. Create a new key and revoke this one.' }, 'can’t be shown'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
+        h('td', {}, k.revealable && state.me.can?.reveal ? h('button', { class: 'btn small', onclick: () => showKey(k) }, 'Show key') : h('span', { class: 'hint', title: 'Created before keys could be shown again. Create a new key and revoke this one.' }, 'can’t be shown'), ' ', h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Revoke key?', `Anything using “${k.label}” will stop working immediately.`, 'Revoke')) { await api('DELETE', `/keys/${k.id}`); reload(); } } }, 'Revoke')))))) : h('p', { class: 'hint' }, 'No keys yet.')));
 }
 
 // ---------- pricing & markup ----------
@@ -669,6 +680,7 @@ async function pricingPage(view) {
   let seq = 0, timer;
   const preview = () => { clearTimeout(timer); timer = setTimeout(runPreview, 250); };
   const runPreview = async () => {
+    if (!state.me.can?.write) { out.textContent = 'Changes to pricing need a manager or administrator.'; return; } // the preview is a POST that read-only roles cannot make
     const mine = ++seq, p = Number(pc.value), c = Number(ct.value);
     const gm = g.get();
     if ((gm.type === 'percent' || gm.type === 'perCarat') && gm.value === '') { out.textContent = 'Enter an amount to see the result.'; return; }
@@ -761,6 +773,7 @@ async function feedPage(view) {
 async function monitorPage(view) {
   const [m, { vendors }] = await Promise.all([api('GET', '/monitor'), api('GET', '/vendors')]);
   const secret = (label, name, set, ph, help) => {
+    if (!state.me.can?.channels) return h('div', { class: 'f' }, h('span', {}, label, ' ', h('span', { class: `badge ${set ? 'ok' : 'unverified'}` }, set ? 'set' : 'not set')), h('small', {}, 'Only an administrator can change where alerts are sent.'));
     const i = h('input', { type: 'password', autocomplete: 'off', placeholder: set ? 'saved - type to replace' : ph });
     const b = h('button', { class: 'btn', onclick: () => busy(b, async () => { await api('PUT', `/monitor/channel/${name}`, { value: i.value.trim() }); toast(i.value.trim() ? 'Saved' : 'Removed'); reload(); }) }, 'Save');
     return h('div', { class: 'f' }, h('span', {}, label, ' ', h('span', { class: `badge ${set ? 'ok' : 'unverified'}` }, set ? 'set' : 'not set')), h('div', { class: 'row' }, i, b), help && h('small', {}, help));
@@ -796,7 +809,7 @@ async function securityPage(view) {
   const codesCard = (codes, intro) => h('div', { class: 'card' }, h('h2', {}, 'Your recovery codes'), h('p', { class: 'hint' }, intro),
     h('pre', { class: 'recovery' }, codes.join('\n')),
     h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => copy(codes.join('\n')) }, 'Copy'), h('button', { class: 'btn primary', onclick: reload }, 'I have saved them')));
-  const pwIn = inp('', { type: 'password', placeholder: 'Admin password', autocomplete: 'current-password' });
+  const pwIn = inp('', { type: 'password', placeholder: 'Your password', autocomplete: 'current-password' });
   const codeIn = inp('', { placeholder: '6-digit code', autocomplete: 'one-time-code' });
   const start = h('button', { class: 'btn primary', onclick: () => busy(start, async () => {
     const r = await api('POST', '/2fa/begin', { password: pwIn.value });
@@ -827,21 +840,62 @@ async function securityPage(view) {
   }) }, 'Make new recovery codes');
   mount(statusCard, h('h2', {}, 'Two-factor login ', h('span', { class: `badge ${st.enabled ? 'ok' : 'warn'}` }, st.enabled ? 'on' : 'off')),
     h('p', { class: 'hint' }, st.enabled ? `Signing in needs your password and a code from your authenticator app. ${st.recoveryLeft} recovery code${st.recoveryLeft === 1 ? '' : 's'} left.` : 'Recommended once the hub is on the internet. With it, a stolen or guessed password alone cannot open the console.'),
-    field('Admin password', pwIn, 'Needed for every change on this page.'),
+    field('Your password', pwIn, 'Needed for every change on this page.'),
     st.enabled ? h('div', {}, field('Current code from the app', codeIn), h('div', { class: 'row' }, regen, dis)) : h('div', { class: 'row' }, start));
-  mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Security'), h('div', { class: 'sub' }, 'Protect the console with a second step at sign-in.'))), statusCard, body);
+  const mine = state.me.user?.role !== 'owner' && state.me.user;
+  const cur = inp('', { type: 'password', autocomplete: 'current-password' }), n1 = inp('', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 12 characters' }), n2 = inp('', { type: 'password', autocomplete: 'new-password' });
+  const chg = h('button', { class: 'btn keep', onclick: () => busy(chg, async () => {
+    if (n1.value !== n2.value) throw new Error('The two new passwords do not match');
+    await api('POST', '/account/password', { current: cur.value, password: n1.value }); cur.value = n1.value = n2.value = ''; toast('Password changed. Other devices are signed out.');
+  }) }, 'Change password');
+  const pwCard = mine && h('div', { class: 'card keep' }, h('h2', {}, 'Your password'), h('p', { class: 'hint' }, 'Changing it signs you out everywhere else.'), field('Current password', cur), field('New password', n1), field('Repeat new password', n2), chg);
+  mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Security'), h('div', { class: 'sub' }, 'Protect your sign-in with a second step.'))), pwCard, statusCard, body);
+  view.classList.add('keep'); // everyone may manage their own sign-in, even a read-only role
+}
+
+// ---------- team & roles (owner and admins) ----------
+async function teamPage(view) {
+  const { users, roles } = await api('GET', '/users');
+  const mine = inp('', { type: 'password', placeholder: 'Your password', autocomplete: 'current-password' });
+  const owner = state.me.user?.role === 'owner';
+  const roleSel = (value) => h('select', { disabled: value === 'admin' && !owner }, Object.keys(roles).filter((k) => k !== 'admin' || owner || value === 'admin').map((k) => h('option', { value: k, selected: k === value }, k)));
+  const roleHelp = h('dl', { class: 'roles' }, Object.entries(roles).flatMap(([k, d]) => [h('dt', {}, h('span', { class: `badge role-${k}` }, k)), h('dd', {}, d)]));
+  const ask = async (title, text, ok) => { if (!mine.value) throw new Error('Type your own password at the top of this page first'); return confirmBox(title, text, ok); };
+  const reload = () => teamPage(view);
+  const nu = inp('', { placeholder: 'lowercase, e.g. priya', autocapitalize: 'none' }), nn = inp('', { placeholder: 'Full name' }), nr = roleSel('viewer'), np = inp('', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 12 characters' });
+  const add = h('button', { class: 'btn primary', onclick: () => busy(add, async () => {
+    if (!mine.value) throw new Error('Type your own password at the top of this page first');
+    await api('POST', '/users', { username: nu.value, name: nn.value, role: nr.value, password: np.value, yourPassword: mine.value }); toast('Person added'); reload();
+  }) }, 'Add person');
+  const rows = users.map((u) => {
+    const sel = roleSel(u.role);
+    const save = h('button', { class: 'btn small', onclick: () => busy(save, async () => { if (sel.value === u.role) return toast('No change'); if (!await ask('Change role?', `${u.username} becomes ${sel.value} and is signed out everywhere.`, 'Change')) return; await api('PUT', `/users/${u.id}`, { role: sel.value, yourPassword: mine.value }); toast('Role changed'); reload(); }) }, 'Save role');
+    const reset = h('button', { class: 'btn small', onclick: () => busy(reset, async () => {
+      if (!mine.value) throw new Error('Type your own password at the top of this page first');
+      const pw = window.prompt(`New password for ${u.username} (at least 12 characters). They are signed out everywhere.`); if (!pw) return;
+      if (!await ask('Reset password?', `${u.username} must use the new password from now on.`, 'Reset')) return;
+      await api('POST', `/users/${u.id}/password`, { password: pw, yourPassword: mine.value }); toast('Password reset. Tell them the new password privately.');
+    }) }, 'Reset password');
+    const tfa = u.twoFactor && h('button', { class: 'btn small', onclick: () => busy(tfa, async () => { if (!await ask('Turn off their two-factor?', `${u.username} lost their phone and codes. They can set it up again after signing in.`, 'Turn off')) return; await api('POST', `/users/${u.id}/reset-2fa`, { yourPassword: mine.value }); toast('Two-factor turned off for them'); reload(); }) }, 'Reset 2FA');
+    const del = h('button', { class: 'btn small danger', onclick: () => busy(del, async () => { if (!await ask('Remove this person?', `${u.username} is signed out at once and cannot sign in again.`, 'Remove')) return; await api('DELETE', `/users/${u.id}`, { yourPassword: mine.value }); toast('Removed'); reload(); }) }, 'Remove');
+    return h('tr', {}, h('td', {}, h('b', {}, u.username), h('div', { class: 'hint' }, u.name)), h('td', {}, sel), h('td', {}, h('span', { class: `badge ${u.twoFactor ? 'ok' : 'warn'}` }, u.twoFactor ? '2FA on' : '2FA off')), h('td', {}, u.role === 'admin' && !owner ? h('span', { class: 'hint' }, 'Only the owner changes administrators') : u.self ? h('span', { class: 'hint' }, 'This is you: use Security') : h('div', { class: 'acts' }, save, reset, tfa, del)));
+  });
+  mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Team & roles'), h('div', { class: 'sub' }, 'Give staff their own sign-in with just the access they need. You (the owner) always keep the main login.'))),
+    h('div', { class: 'card' }, field('Your password', mine, 'Needed to add, change or remove people. It is checked every time and never stored in the page.'), h('h2', {}, 'What each role can do'), roleHelp),
+    h('div', { class: 'card' }, h('h2', {}, 'People'), users.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Person', 'Role', 'Two-factor', ''].map((x) => h('th', {}, x)))), h('tbody', {}, rows))) : h('p', { class: 'hint' }, 'No team members yet. Add the first one below.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Add a person'), h('div', { class: 'fgrid' }, field('Username', nu), field('Name', nn), field('Role', nr), field('First password', np, 'Tell them privately; they can change it under Security. Ask admins and managers to turn on two-factor.')), add));
 }
 
 async function activityPage(view) {
-  const [{ events }, { entries }] = await Promise.all([api('GET', '/events'), api('GET', '/audit').catch(() => ({ entries: [] }))]);
+  const [{ events }, { entries }] = await Promise.all([api('GET', '/events'), state.me.can?.audit ? api('GET', '/audit').catch(() => ({ entries: [] })) : Promise.resolve({ entries: null })]);
   mount(view, h('div', { class: 'head' }, h('div', { class: 't' }, h('h1', {}, 'Activity log'), h('div', { class: 'sub' }, 'Recent fetches, tests, setups and changes (kept in memory since the last restart).')), h('button', { class: 'btn', onclick: reload }, 'Refresh')),
     h('div', { class: 'card' }, events.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Type', 'Vendor', 'Result', 'Detail', 'ms'].map((t) => h('th', {}, t)))),
       h('tbody', {}, events.map((e) => h('tr', {}, h('td', {}, ago(e.ts)), h('td', {}, e.kind), h('td', {}, e.vendor ?? ''), h('td', {}, e.ok === undefined ? '' : h('span', { class: `badge ${e.ok ? 'ok' : 'bad'}` }, e.ok ? 'ok' : 'failed')), h('td', {}, e.detail), h('td', {}, e.ms ?? '')))))) : h('p', { class: 'hint' }, 'Nothing yet.')),
-    h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', { class: 'hint' }, 'Download all vendors, their documents, pricing, public names and alert settings as one file. It does not contain passwords, API keys or the stock itself (the server\'s daily backup covers those).'),
+    state.me.can?.backup && h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', { class: 'hint' }, 'Download all vendors, their documents, pricing, public names and alert settings as one file. It does not contain passwords, API keys or the stock itself (the server\'s daily backup covers those).'),
       h('a', { class: 'btn', href: '/admin/api/backup', download: '' }, 'Download settings backup')),
-    h('div', { class: 'card' }, h('h2', {}, 'Who did what'), h('p', { class: 'hint' }, 'Every change made in this console and every sign-in attempt, kept on the server (the address is the one the server saw). Request contents and passwords are never recorded.'),
-      entries.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Address', 'Action', 'Result'].map((x) => h('th', {}, x)))),
-        h('tbody', {}, entries.map((e) => h('tr', {}, h('td', {}, ago(e.at)), h('td', {}, e.ip), h('td', {}, h('code', {}, `${e.method} ${e.path}`)), h('td', {}, h('span', { class: `badge ${e.status < 400 ? 'ok' : 'bad'}` }, e.status < 400 ? 'ok' : `refused (${e.status})`))))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
+    entries && h('div', { class: 'card' }, h('h2', {}, 'Who did what'), h('p', { class: 'hint' }, 'Every change made in this console and every sign-in attempt, kept on the server (the address and the person). Request contents and passwords are never recorded.'),
+      entries.length ? h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Who', 'Address', 'Action', 'Result'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, entries.map((e) => h('tr', {}, h('td', {}, ago(e.at)), h('td', {}, e.user ?? (e.tried ? `? ${e.tried}` : '')), h('td', {}, e.ip), h('td', {}, h('code', {}, `${e.method} ${e.path}`)), h('td', {}, h('span', { class: `badge ${e.status < 400 ? 'ok' : 'bad'}` }, e.status < 400 ? 'ok' : `refused (${e.status})`))))))) : h('p', { class: 'hint' }, 'Nothing yet.')));
 }
 
 boot();

@@ -13,8 +13,8 @@ const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alikes (0/o, 1/l/
 const newRecoveryCode = () => { const pick = () => Array.from(crypto.randomBytes(5), (b) => ALPHABET[b % ALPHABET.length]).join(''); return `${pick()}-${pick()}`; };
 const GLOBAL_MAX = 20, GLOBAL_WINDOW = 15 * 60_000, IP_MAX = 5;
 
-export function createTwoFactor({ file, vaultSecret = '', now = () => Date.now() }) {
-  const vault = createVault({ file, vaultSecret, label: 'diacrown-2fa' });
+export function createTwoFactor({ file, vaultFile = file, vaultSecret = '', now = () => Date.now() }) {
+  const vault = createVault({ file: vaultFile, vaultSecret, label: 'diacrown-2fa' });
   let d = { enabled: false }, broken = false, seen = null; // seen: the file's modification time when we last read or wrote it
   const stamp = () => { try { return fs.statSync(file).mtimeMs; } catch (e) { return e.code === 'ENOENT' ? 0 : -1; } };
   /** Reads the file. A MISSING file means "not set up". An unreadable or damaged one means the hub cannot tell, so it fails CLOSED (still demands a code) rather than silently dropping to password-only. */
@@ -98,5 +98,24 @@ export function createTwoFactor({ file, vaultSecret = '', now = () => Date.now()
     /** New recovery codes (the old ones stop working). The caller has already checked the password and a current code. */
     newRecoveryCodes() { sync(); const codes = codesFresh(); d.recovery = codes.map(sha); save(); return codes; },
     disable() { sync(); d = { enabled: false }; broken = false; save(); },
+  };
+}
+
+/** One two-factor record per person: the owner's is data/2fa.json, a team member's is data/2fa-<id>.json. All share one encryption key. */
+export function createTwoFactorStore({ dir, vaultSecret = '', now = () => Date.now() }) {
+  const cache = new Map();
+  const fileFor = (uid) => path.join(dir, uid === 'owner' ? '2fa.json' : `2fa-${uid}.json`);
+  const valid = (uid) => uid === 'owner' || /^[0-9a-f]{16}$/.test(String(uid));
+  return {
+    for(uid) {
+      if (!valid(uid)) throw new Error('bad user id');
+      let tf = cache.get(uid);
+      if (!tf) { tf = createTwoFactor({ file: fileFor(uid), vaultFile: path.join(dir, '2fa.json'), vaultSecret, now }); cache.set(uid, tf); }
+      return tf;
+    },
+    /** Forget a person's two-factor record (their account was removed, or an administrator is helping them back in). */
+    remove(uid) { if (!valid(uid)) return; cache.delete(uid); fs.rmSync(fileFor(uid), { force: true }); },
+    /** Every file that belongs to this store (for the reset-2fa command). */
+    files() { try { return fs.readdirSync(dir).filter((f) => /^2fa(-[0-9a-f]{16})?\.json$/.test(f)).map((f) => path.join(dir, f)); } catch { return []; } },
   };
 }

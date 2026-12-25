@@ -24,7 +24,7 @@ const usage = `Usage: node src/cli.js <command>
   fetch <id> [--refresh] [--raw] [--limit=N]
                              fetch stock (cached). --raw saves the untouched supplier response to data/raw/
   serve [--open]             start the admin console + vendor API (--open also opens your browser)
-  reset-2fa                  turn two-factor login off (lost phone and recovery codes). Needs access to the server
+  reset-2fa [owner|<user id>]  turn two-factor login off for everyone (or one person) - lost phone and recovery codes. Needs access to the server
   docs                       regenerate docs/SUPPLIERS.md`;
 
 try {
@@ -80,10 +80,14 @@ try {
       openBrowser();
     });
   } else if (cmd === 'reset-2fa') {
-    const f = path.join(process.env.DATA_DIR || path.join(ROOT, 'data'), '2fa.json');
-    console.log(fs.existsSync(f) ? `Removing ${f}` : 'Two-factor login was not set up.');
-    fs.rmSync(f, { force: true });
-    console.log('Two-factor login is now off (a running hub notices within a moment, no restart needed). Sign in with the password, then turn it on again under Security.');
+    const dir = process.env.DATA_DIR || path.join(ROOT, 'data');
+    let only = process.argv[3]; // optional: a team member's id, or "owner"; with none (or "all"), everyone's two-factor is reset
+    if (only === 'all') only = undefined;
+    if (only !== undefined && !/^(owner|[0-9a-f]{16})$/.test(only)) { console.error(`"${only}" is not "owner", "all" or a team member's id (the 16 letters/digits in the data folder's 2fa-<id>.json file name).`); process.exit(1); }
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^2fa(-[0-9a-f]{16})?\.json$/.test(f) && (!only || f === (only === 'owner' ? '2fa.json' : `2fa-${only}.json`))) : [];
+    if (!files.length) { console.log(only ? `No two-factor setup found for "${only}".` : 'Two-factor login was not set up.'); process.exit(only ? 1 : 0); }
+    for (const f of files) { console.log(`Removing ${path.join(dir, f)}`); fs.rmSync(path.join(dir, f), { force: true }); }
+    console.log('Two-factor login is now off for them (a running hub notices within a moment, no restart needed). Sign in with the password, then turn it on again under Security.');
   } else if (cmd === 'docs') {
     const rows = hub.list().map((s) => `| ${s.name} | \`${s.id}\` | ${s.status} | ${s.protocol} | ${s.https ? 'https' : '**http (insecure)**'} | [API.md](../${s.docs}) |`);
     fs.writeFileSync(path.join(ROOT, 'docs', 'SUPPLIERS.md'),

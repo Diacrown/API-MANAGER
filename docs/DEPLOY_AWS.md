@@ -1,64 +1,218 @@
-# Moving the Stock Hub to AWS (about 45 minutes)
+# Moving the Stock Hub to AWS: step by step (about 60 minutes)
 
 **What you get:** the hub runs 24/7 on a small server in Mumbai with a fixed IP address, automatic https, a second login in front of the console, daily backups and one-command updates.
 
-**Recommended server:** Amazon Lightsail, **Mumbai (ap-south-1)**, Ubuntu 24.04 LTS, **2 GB plan** (about US$10-12 a month; check the current price on the Lightsail page). Lightsail includes the static IP and data transfer, has one-click snapshots and a simple firewall, and can be moved to a larger plan with a few clicks. Mumbai is close to your Indian vendors (Akarsh, Sun Diam and others).
+**Server:** Amazon Lightsail, **Mumbai (ap-south-1)**, Ubuntu 24.04 LTS, **2 GB plan** (about US$10-12 a month; check the price on the Lightsail page). Lightsail includes the fixed IP, data transfer, one-click snapshots and a simple firewall, and can move to a bigger plan with a few clicks. Mumbai is close to your Indian vendors.
 
-> Files in `deploy/` were written without a live server to test on. Follow the steps in order; if any step prints an error, copy the error and send it to me.
+> The files in `deploy/` were written without a live server to test on. Follow the steps in order. Every step says **what you should see**. If anything else appears, stop, copy the message and send it to me.
 
-## 0. Have ready
-* Your AWS login (turn on **MFA** for it: AWS console > your name > Security credentials > Multi-factor authentication).
-* Access to your domain's DNS (e.g. where `diacrown.com` is managed). You will add one record, e.g. `stock.diacrown.com`.
-* The new passwords you chose for the vendors you are rotating.
+**How to read the boxes:** `grey code blocks` are typed or pasted exactly as shown. Anything in CAPITALS (like `YOUR_DOMAIN`) is for you to replace.
 
-## 1. Create the server (AWS console)
-1. Open **Lightsail** (search "Lightsail"). Region: **Mumbai, Zone A**.
-2. **Create instance** > Linux/Unix > **OS only** > **Ubuntu 24.04 LTS**.
-3. Plan: **2 GB RAM**. Name it `stockhub`. Create.
-4. **Enable automatic snapshots** (instance > Snapshots > Automatic snapshots > on, e.g. 3 AM).
-5. **Networking** tab: **Create static IP**, attach it to `stockhub`. Note the IP (e.g. `13.x.x.x`).
-6. **Networking > IPv4 Firewall**: keep only **HTTP 80**, **HTTPS 443**, and **SSH 22**. Edit SSH: tick "Restrict to IP addresses" and add your own IP address (and leave "Lightsail browser SSH/RDP" ticked).
+---
 
-## 2. Point your domain at it
-At your DNS provider add an **A record**: name `stock` (or what you chose), value = the static IP. Wait a few minutes. (Caddy needs this before it can get the https certificate.)
+## Part A: before you start (10 minutes)
 
-## 3. Prepare the server
-Open the instance in Lightsail and click **Connect using SSH** (browser terminal). Then:
+### A1. Protect your AWS login
+1. Sign in at <https://console.aws.amazon.com> with your AWS account.
+2. Click your name (top right) > **Security credentials**.
+3. Under **Multi-factor authentication (MFA)** choose **Assign MFA device**, pick **Authenticator app**, and scan the QR code with Google Authenticator / Authy / 1Password. Enter two codes in a row.
+4. *You should see:* your MFA device listed. (If you use the "root user", create an everyday user later; never use root for daily work.)
+
+### A2. Get an alarm for surprise bills
+1. In the console search bar type **Budgets** > **Create budget** > **Use a template** > **Monthly cost budget**.
+2. Amount: **25** (US$). Put your email in the alert box. Create.
+3. *You should see:* the budget listed. You will get an email if spending nears the amount.
+
+### A3. Things to have ready
+* The name you will use for the hub, for example **`stock.diacrown.com`** (a sub-domain of a domain you own), and access to that domain's DNS settings (wherever you bought the domain).
+* An email address for the https certificate notices.
+* A password manager open, to save every password below.
+
+---
+
+## Part B: create the server (10 minutes)
+
+### B1. Create the instance
+1. In the console search bar type **Lightsail** and open it.
+2. Top right of the page, check the region. If it does not say **Mumbai**, open the region menu and pick **Mumbai, Zone A (ap-south-1a)**.
+3. Click **Create instance**.
+4. **Select a platform:** Linux/Unix. **Select a blueprint:** *OS only* > **Ubuntu 24.04 LTS**.
+5. Scroll to **Choose your instance plan** and pick the **2 GB RAM** plan.
+6. **Name your instance:** `stockhub`. Click **Create instance**.
+7. *You should see:* the instance `stockhub` with state **Pending**, then **Running** after about a minute.
+
+### B2. Give it a fixed IP address
+1. Click the instance name > **Networking** tab.
+2. Under **IPv4 networking** click **Create static IP** > keep `stockhub` selected > **Create**.
+3. *You should see:* an address like `13.x.x.x`. **Write it down**. This is your **static IP**. (Without this step the address changes whenever the server restarts.)
+
+### B3. Lock the firewall
+1. Still on the **Networking** tab, scroll to **IPv4 Firewall**.
+2. You will see rules for **SSH (22)** and **HTTP (80)**. Click **Add rule** > **HTTPS (443)** > Create.
+3. Next to **SSH** click the pencil icon > tick **Restrict to IP addresses** > add **your own public IP** (search "what is my ip" on Google) > keep **Lightsail browser SSH/RDP** ticked > Save.
+4. *You should see:* three rules: SSH (restricted), HTTP, HTTPS.
+   *(If your home IP changes often, skip the restriction; the server also rate-limits SSH logins.)*
+
+### B4. Turn on automatic backups of the whole server
+1. Click the **Snapshots** tab > **Enable automatic snapshots** > choose a quiet time such as **03:00** > Save.
+2. Also click **Create snapshot**, name it `stockhub-clean-start`. It is your "undo everything" point.
+
+---
+
+## Part C: point your domain at it (5 minutes plus waiting)
+
+1. Open your domain's DNS settings (GoDaddy, Namecheap, Cloudflare, BigRock, wherever the domain lives).
+2. **Add record**: Type **A**, Name/Host **`stock`** (for `stock.diacrown.com`), Value **your static IP**, TTL automatic.
+3. **Cloudflare users:** set the cloud icon to **DNS only** (grey) for now. You can change it later.
+4. Check it worked: open <https://dnschecker.org>, type `stock.diacrown.com`, type **A**. *You should see:* your static IP on most rows. This can take a few minutes up to an hour. Move on once it shows.
+
+The https certificate is fetched the first time the hub starts, so the name must already point at the server (otherwise Part G shows a certificate error; just wait and retry).
+
+---
+
+## Part D: let the server read your GitHub code (5 minutes)
+
+The code repository is private, so the server needs a **read-only key**. This is safer than typing a password: the key can only *read* this one repository.
+
+1. In Lightsail click your instance > **Connect** tab > **Connect using SSH**. A black terminal opens in the browser.
+2. Paste these two lines (one at a time) and press Enter:
+
 ```bash
 sudo apt-get update && sudo apt-get install -y git
-git clone https://github.com/Diacrown/api-manager.git ~/api-manager
+ssh-keygen -t ed25519 -N "" -C "stockhub-server" -f ~/.ssh/id_ed25519
 ```
-The repository is private, so git will ask for a login: use a **read-only deploy key** or a GitHub token (GitHub > Settings > Developer settings > Fine-grained tokens > only this repository > Contents: read-only). Then:
+3. Show the public half of the key:
+
+```bash
+cat ~/.ssh/id_ed25519.pub
+```
+   *You should see:* one line starting `ssh-ed25519 AAAA...`. Select it with the mouse and copy it.
+4. In your browser open your repository on GitHub > **Settings** > **Deploy keys** > **Add deploy key**. Title `stockhub-server`, paste the line, **leave "Allow write access" UNTICKED**, **Add key**.
+5. Back in the terminal, download the code:
+
+```bash
+ssh-keyscan github.com >> ~/.ssh/known_hosts
+git clone git@github.com:Diacrown/API-MANAGER.git ~/api-manager
+```
+   *You should see:* `Cloning into '/home/ubuntu/api-manager'...` and no errors. If it says "Permission denied (publickey)", the deploy key was not saved in step 4.
+
+---
+
+## Part E: install the server software (5 minutes)
+
 ```bash
 cd ~/api-manager/deploy
 sudo bash setup-server.sh
 ```
+This installs Docker, a firewall, fail2ban (blocks password guessers), automatic security updates and a little swap memory. It takes a few minutes and prints a lot.
 
-## 4. Configure
+*You should see, at the very end:* `Server ready. Next: clone the project, create deploy/.env and run deploy/make-admin-login.sh`.
+
+Check Docker works:
+
+```bash
+sudo docker run --rm hello-world
+```
+*You should see:* "Hello from Docker!".
+
+---
+
+## Part F: configure it (10 minutes)
+
+### F1. The settings file
 ```bash
 cd ~/api-manager/deploy
 cp .env.example .env && chmod 600 .env
-nano .env          # set DOMAIN, ACME_EMAIL and HUB_ADMIN_PASSWORD (long random); save with Ctrl+O, Enter, Ctrl+X
-sudo sh make-admin-login.sh      # the extra login that guards the console (choose a different password)
+openssl rand -hex 16
 ```
-You will have **two** passwords for the console: this gate login, then the hub's own `HUB_ADMIN_PASSWORD`. Keep both in a password manager.
+The last command prints a random password made of letters and digits, like `9f2c1b7e...`. **Copy it into your password manager as "Stock Hub console password".** Then:
 
-## 5. Start it
 ```bash
-sudo docker compose up -d --build
-sudo docker compose ps          # hub and caddy should be "running" (hub "healthy")
-sudo docker compose logs --tail 50
+nano .env
 ```
-Open `https://stock.yourdomain.com/admin/`: the browser asks for the gate login, then the hub login.
+Edit these three lines (use the arrow keys):
+* `DOMAIN=stock.diacrown.com` (your real name, no `https://`)
+* `ACME_EMAIL=you@yourmail.com`
+* `HUB_ADMIN_PASSWORD=` then paste the random password right after the `=`
 
-## 6. Bring your data from the PC
-1. On the PC: close the hub (so nothing is being written).
-2. In PowerShell, in your project folder (use your own key file; Lightsail > Account > SSH keys > download the default key):
-```powershell
-ssh -i C:\path\to\LightsailDefaultKey.pem ubuntu@STATIC_IP "mkdir -m 700 /tmp/stockhub-import"
-scp -i C:\path\to\LightsailDefaultKey.pem -r data suppliers .env ubuntu@STATIC_IP:/tmp/stockhub-import/
+Save: **Ctrl+O**, **Enter**, then **Ctrl+X**. Leave `DATA_PATH` as it is.
+
+### F2. The extra login in front of the console
+```bash
+sudo sh make-admin-login.sh
 ```
-3. On the server:
+It asks for a username (press Enter for `admin`) and a password (at least 12 characters; typing is hidden). **Choose a different password from the console one** and save it in the password manager as "Stock Hub gate".
+
+*You should see:* `Saved deploy/admin-auth.caddy (the password itself is not stored).`
+
+You will now have **two** passwords for the console: the *gate* (browser pop-up) and the *hub* password. That is deliberate: an attacker would need both.
+
+---
+
+## Part G: start it (5 minutes)
+
+```bash
+cd ~/api-manager/deploy
+sudo docker compose up -d --build
+```
+The first build downloads and builds things: 3 to 6 minutes. Then:
+
+```bash
+sudo docker compose ps
+```
+*You should see:* two rows, `hub` with status **Up ... (healthy)** and `caddy` with **Up**. (If `hub` shows `starting`, wait 30 seconds and run it again.)
+
+```bash
+sudo docker compose logs --tail 30 caddy
+```
+*You should see:* a line saying a certificate was **obtained** for your name. If it says it cannot, your DNS record (Part C) is not live yet: wait ten minutes and run `sudo docker compose restart caddy`.
+
+Now open **`https://stock.diacrown.com/health`** in your browser. *You should see:* `{"ok":true}` with a padlock.
+
+Then open **`https://stock.diacrown.com/admin/`**:
+1. The browser pops up a login box: enter the **gate** username and password.
+2. The hub's sign-in page appears: leave **Username** empty (you are the owner), type the **console password** from F1.
+
+*You should see:* the Dashboard.
+
+---
+
+## Part H: secure the console on day one (10 minutes)
+
+1. **Turn on two-factor login.** Sidebar > **Security** > type your password > **Set up**. Add the setup key in an authenticator app (choose *Enter a setup key*), type the first 6-digit code, and **save the 8 recovery codes** in your password manager.
+2. **Add your team** (if you have staff). Sidebar > **Team & roles**. Type *your* password at the top, then add each person with the lowest role that does their job:
+
+| Role | Can do |
+|---|---|
+| **admin** | Everything, including people, backups and the activity history (only *you*, the owner, can add or change other admins) |
+| **manager** | Runs the hub: vendors, logins, pricing, feed, API keys, refresh, uploads |
+| **uploader** | Looks at everything harmless and **uploads vendors' Excel/CSV stock files**, nothing else |
+| **viewer** | Read-only |
+
+   Tell each person their username and first password privately. Ask them to change it under **Security** and to turn on two-factor (essential for admins and managers).
+3. **Create your first API key** (sidebar > API keys) and test the public feed from your own computer:
+
+```bash
+curl -H "x-api-key: YOUR_KEY" "https://stock.diacrown.com/api/stock?limit=2"
+```
+
+---
+
+## Part I: bring your data over from the PC (10 minutes)
+
+Skip this if you prefer to start fresh and re-enter each vendor's login in its **Credentials** tab.
+
+1. **On the PC:** close the hub (so nothing is being written).
+2. Download your server key: Lightsail > **Account** > **SSH keys** > download the default key for **Mumbai**. Save it as `C:\keys\LightsailDefaultKey.pem`.
+3. On the PC, open PowerShell in your project folder (`diacrown-stock-feeds`) and run (replace `STATIC_IP`):
+
+```powershell
+ssh -i C:\keys\LightsailDefaultKey.pem ubuntu@STATIC_IP "mkdir -m 700 /tmp/stockhub-import"
+scp -i C:\keys\LightsailDefaultKey.pem -r data suppliers .env ubuntu@STATIC_IP:/tmp/stockhub-import/
+```
+   (If PowerShell says the key file's permissions are too open, right-click the file > Properties > Security > keep only your own user.)
+4. **On the server** (browser SSH):
+
 ```bash
 sudo mkdir -p /srv/stockhub/data
 sudo cp -r /tmp/stockhub-import/data/. /srv/stockhub/data/
@@ -69,27 +223,63 @@ sudo chown -R 1000:1000 /srv/stockhub/data && sudo chmod 600 /srv/stockhub/data/
 sudo rm -rf /tmp/stockhub-import
 cd ~/api-manager/deploy && sudo docker compose restart hub
 ```
-That moves your vendor logins, edits to vendors, markup, API keys and cached stock. (If you are starting fresh, skip this and enter the logins on each vendor's Credentials tab.)
+   This moves vendor logins, vendor settings, markup, API keys and cached stock. The two-factor and console settings you made on the server in Part H live in the same folder: if your PC also had a `data/2fa.json` or `data/users.json`, they overwrite the server's, so re-check **Security** and **Team & roles** afterwards.
 
-## 7. Check and finish
-* **Tell vendors the new IP** if they limit access by IP address (give them the static IP).
-* In the console, open each vendor and click **Run auto-setup**; the Dashboard checklist shows what is left.
-* Test the public feed from anywhere: `curl -H "x-api-key: YOUR_KEY" "https://stock.yourdomain.com/api/stock/VENDOR?limit=2"`.
-* Point your website at `https://stock.yourdomain.com/api/...` instead of the PC.
+---
+
+## Part J: finish and switch over
+
+* **Tell vendors the new IP address** if they limit access by IP (give them the static IP).
+* In the console open each vendor and press **Run auto-setup**; the Dashboard checklist shows what is left.
+* For vendors with **no API** (Excel/CSV files): open the vendor, **Overview** > **Stock file** > choose the `.xlsx` or `.csv` > **Upload**. Each new file replaces the stock and records what is new / sold / repriced.
+* Point your website at `https://stock.diacrown.com/api/...` instead of the PC.
 * Only after everything works, switch the PC hub off for good.
 
-## 8. Backups, updates, security
-* **Daily file backup:** `sudo crontab -e` and add `30 2 * * * DATA_PATH=/srv/stockhub/data sh /home/ubuntu/api-manager/deploy/backup.sh` (keeps 14 copies in `/var/backups/stockhub`, readable by root only; they contain your vendor logins). Lightsail snapshots (step 1) back up the whole server too.
-* **Update to the latest version:** `sudo sh ~/api-manager/deploy/update.sh` (it downloads as you and rebuilds as root)
-* **Logs:** `sudo docker compose logs -f hub` (from the deploy folder).
-* **Security you now have:** the hub is never exposed directly (only Caddy on 80/443), https certificates renew themselves, firewall + fail2ban + automatic security updates, a second console login, vendor logins only on the server's disk.
-* **Two-factor login (do this on day one):** open the console → **Security** → enter your admin password → **Set up** → add the setup key to an authenticator app (Google/Microsoft Authenticator, Authy, 1Password) → type the first code → save the 8 recovery codes in your password manager. From then on sign-in needs the password and a code.
-* **Lost phone *and* recovery codes?** On the server: `cd ~/api-manager/deploy && sudo docker compose exec hub node src/cli.js reset-2fa`, then sign in with the password and set it up again.
-* **Picture links:** the combined feed serves pictures from your own domain (Combined feed → *Pictures, videos and certificates*), so partners never see the vendor's website. Pictures are downloaded once and cached under `data/media` (limited to about 1.5 GB, old ones expire after a week; it is not part of the daily backup). If you put a CDN in front, `/api/media/...` links may be cached freely: they need no key and never change.
-* **Do these too:** MFA on AWS and GitHub, never use the AWS root user for daily work, rotate the passwords/tokens that were shared in chat (Glow Star, Shree Krishna, Akarsh), keep SSH restricted to your IP.
+---
+
+## Part K: daily life
+
+* **Daily file backup:** run `sudo crontab -e` (pick nano if asked) and add this line at the bottom:
+  `30 2 * * * DATA_PATH=/srv/stockhub/data sh /home/ubuntu/api-manager/deploy/backup.sh`
+  It keeps 14 copies in `/var/backups/stockhub` (root only; they contain your vendor logins). Lightsail snapshots (B4) back up the whole server as well.
+* **Update to the newest version** (your data is untouched):
+
+```bash
+sudo sh ~/api-manager/deploy/update.sh
+```
+* **Look at the logs:** `cd ~/api-manager/deploy && sudo docker compose logs -f hub` (Ctrl+C to stop watching).
+* **Restart:** `cd ~/api-manager/deploy && sudo docker compose restart`.
+* **Lost phone *and* recovery codes?** Owner: `cd ~/api-manager/deploy && sudo docker compose exec hub node src/cli.js reset-2fa owner`. A team member: an admin presses **Reset 2FA** on the Team page. Everyone at once: the same command without `owner`. Then sign in with the password and set it up again.
+* **Forgot a team member's password?** An admin presses **Reset password** on the Team page. (The owner password is the `HUB_ADMIN_PASSWORD` line in `deploy/.env`; after editing it run `sudo docker compose up -d`.)
+* **Picture links:** the combined feed serves pictures from your own domain, so partners never see the vendor's website. Pictures are downloaded once and cached in `data/media` (about 1.5 GB at most, old ones expire after a week, not part of the daily backup).
+
+### What protects you
+The hub itself is never exposed directly (only Caddy on ports 80/443); https certificates renew themselves; firewall + fail2ban + automatic security updates; a gate login plus the hub login plus optional two-factor; roles so staff only get what they need; an activity log of who did what; vendor logins only on the server's disk.
+
+### Do these too
+MFA on AWS and GitHub; never use the AWS *root* user day to day; change the passwords and tokens that were shared in chat (Glow Star, Shree Krishna, Akarsh); keep SSH restricted to your IP.
+
+---
+
+## If something goes wrong
+
+| What you see | What it means / what to do |
+|---|---|
+| `Permission denied (publickey)` on `git clone` | The deploy key was not added, or "Deploy keys" is on a different repository. Repeat D4. |
+| Browser says "connection not private" or no padlock | The certificate is not issued yet. Check C (DNS), then `sudo docker compose logs --tail 50 caddy`; fix; `sudo docker compose restart caddy`. |
+| `https://.../health` times out | Firewall: B3 must list HTTP and HTTPS. Also check `sudo docker compose ps`. |
+| `hub` shows `unhealthy` or keeps restarting | `sudo docker compose logs --tail 80 hub` and send me the last lines. The usual cause is a typo in `deploy/.env` (a `$` or `#` in the password). |
+| `variable is not set` when starting | `deploy/.env` is missing `DOMAIN`, `ACME_EMAIL` or `HUB_ADMIN_PASSWORD` (F1). |
+| `admin-auth.caddy: no such file` | Run F2 (`sudo sh make-admin-login.sh`) before starting. |
+| Vendor says "not allowed" / 403 | They restrict by IP: give them the **static IP** from B2. |
+| Cannot sign in to the hub (gate works) | Use the *hub* console password from F1; leave Username empty unless you are a team member. |
+| Console says "Your role (...) is not allowed to do that" | That is the role system working: ask an admin for a higher role. |
+
+---
 
 ## Growing 10x
-* **Reads (your website and partners):** one small server handles a very large number of calls to `/api/stock` because answers are built from memory. If you ever need more, put a CDN (CloudFront or Cloudflare) in front, but only with the **`x-api-key` header included in the cache key** (otherwise a cached answer for one key is handed to everyone, including people without a key). Safer first step: ask partners to use `/api/changes?since=...` instead of re-downloading everything, and keep the per-key rate limit (`API_RATE_LIMIT_PER_MINUTE`, default 300).
-* **Size:** Lightsail > Manage > **Change plan** to 4 GB / 8 GB when memory use grows (keep an eye on `sudo docker stats`).
+
+* **Reads (your website and partners):** one small server handles a very large number of calls to `/api/stock` because answers are built from memory. If you ever need more, put a CDN (CloudFront or Cloudflare) in front, but only with the **`x-api-key` header included in the cache key** (otherwise a cached answer for one key is handed to everyone, including people without a key). Picture links (`/api/media/...`) may be cached freely.
+* **Size:** Lightsail > Manage > **Change plan** to 4 GB / 8 GB when memory use grows (watch `sudo docker stats`).
 * **Stock volume:** the hub keeps each vendor's list in memory. That is fine for a few hundred thousand stones in total; beyond that we move the stock into a database (PostgreSQL) and run the refresh as a separate worker.
 * **Safety:** when you outgrow Lightsail, the same Docker setup moves to EC2 / ECS with an Application Load Balancer; nothing else changes.
