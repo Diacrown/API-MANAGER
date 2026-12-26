@@ -1,0 +1,93 @@
+{
+  "id": "venus",
+  "name": "Venus Jewel",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "http://testapi.evenusjewel.com/api/GetStock",
+  "rest": {
+    "method": "GET",
+    "auth": {
+      "type": "login",
+      "url": "http://testapi.evenusjewel.com/api/login",
+      "bodyType": "json",
+      "fields": [
+        {
+          "name": "User_Name",
+          "env": "VENUS_USERNAME"
+        },
+        {
+          "name": "Password",
+          "env": "VENUS_PASSWORD"
+        }
+      ],
+      "tokenPath": "Token_Id",
+      "headerName": "Authorization",
+      "prefix": ""
+    },
+    "query": [],
+    "headers": [
+      {
+        "name": "api_version",
+        "value": "1"
+      }
+    ],
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
+  },
+  "response": {
+    "recordPath": "data"
+  },
+  "fieldMap": {
+    "packet no.": "stockId",
+    "carats": "carat",
+    "price/cts": "pricePerCarat",
+    "rap %": "discount",
+    "pol": "polish",
+    "sym": "symmetry",
+    "fluorescence": "fluorescenceImage",
+    "fluro": "fluorescence",
+    "depth %": "depthPct",
+    "table %": "tablePct",
+    "measurement": "measurements",
+    "l:w": "ratio",
+    "polished": "imageUrl",
+    "video": "videoUrl"
+  },
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 120,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter the Venus user name and password (the ones Venus gave you for the TEST address).",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. The hub logs in, gets a token and downloads the stock list. Venus's test address points to a backup/test database, so the stones are not the real stock.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and check the prices. Venus's 'price/cts' is treated as the net price per carat and 'rap %' as the discount (they were worked out from Venus's sample: 3925 / (1 - 0.439) is about 6996, a normal Rap price). Confirm this with Venus, then save the mapping."
+    },
+    {
+      "text": "Ask Venus for the LIVE (production) address and for https. Then change the Endpoint URL and the Login URL on the Connection tab and run auto-setup again. Change the password at the same time if the live one differs."
+    },
+    {
+      "text": "When everything is final, set a markup on the Pricing page."
+    }
+  ],
+  "notes": [
+    "Two steps: POST /api/login with {\"User_Name\",\"Password\"} returns Token_Id (valid 60 minutes); then GET /api/GetStock with the token in the Authorization header and api_version: 1. The hub logs in once per refresh.",
+    "The token goes in the Authorization header with NO prefix, exactly as Venus's document shows ('Authorization: Token'). If Venus answers 401 Unauthorized, try the prefix 'Bearer ' on the Connection tab.",
+    "The address in this file is Venus's TEST address (a backup/test database) and it is plain http, so the login and token travel unencrypted. Move to the live https address as soon as Venus gives it.",
+    "The reply is {\"Status\":{...},\"data\":[ ... ]}; the stones are read from 'data'.",
+    "Venus's own column 'fluorescence' is a picture link, so it is renamed fluorescenceImage; 'fluro' (the grade, e.g. Med) becomes the standard fluorescence field.",
+    "Venus also offers ReserveStone, ReleaseStone, BuyStone, MemoStone and ReleaseMemoStone. These are WRITE actions (they hold or buy stones). The hub is read-only and does not use them.",
+    "Not verified against the live service: this sandbox cannot reach evenusjewel.com, so the first real call is yours."
+  ]
+}

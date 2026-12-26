@@ -29,7 +29,9 @@
 **Step 3: create your everyday user (still as root).**
 1. In the search bar type **IAM** > **Users** > **Create user**.
 2. User name: `diacrown-admin`. Tick **Provide user access to the AWS Management Console** > **I want to create an IAM user** > **Custom password** (save it in your password manager). Untick "must create a new password" if you like.
-3. Next > **Attach policies directly**. Search and tick **AmazonLightsailFullAccess**. Search and tick **Billing** (the AWS-managed policy named *Billing*: it gives this user access to the billing pages, which you need to create the budget. It is broad, so if you prefer, skip it and create the budget as root in A2).
+3. Lightsail has no ready-made AWS policy, so make one first (about a minute). In a new browser tab: **IAM** > **Policies** > **Create policy** > **JSON** tab, delete what is there and paste this, then **Next**, name it `StockhubLightsailFull`, **Create policy**:
+   `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"lightsail:*","Resource":"*"}]}`
+   Back on the user page: **Next** > **Attach policies directly**. Click the refresh button, search and tick **StockhubLightsailFull**. Also tick **AWSCloudShellFullAccess** (so the user can open CloudShell). Optionally search and tick **Billing** (the AWS-managed policy named *Billing*: it gives this user access to the billing pages, which you need to create the budget. It is broad, so if you prefer, skip it and create the budget as root in A2).
 4. Next > **Create user**. Copy the **Console sign-in URL** shown (it looks like `https://123456789012.signin.aws.amazon.com/console`) and bookmark it.
 5. Open that user > **Security credentials** > **Assign MFA device** > Authenticator app. Do the same two-code check.
 

@@ -546,16 +546,27 @@ export function createHub({
     mappedMemo.delete(id);
   }
   function applyFieldMap(rows, map = {}, fields = [], dropRefused = null) {
-    // Drop renames that would overwrite a column the vendor already has (or that two columns want the same name for).
-    // A column that is missing from the first rows may still exist later, so whether "from" exists is decided per row below.
-    const have = new Set(fields), used = new Set(), refused = [];
-    const entries = Object.entries(map).filter(([from, to]) => {
-      if (from === to) return false;
-      if ((have.has(to) && !(to in map)) || used.has(to)) { if (dropRefused?.has(to)) refused.push(from); return false; }
-      used.add(to); return true;
-    });
-    if (!entries.length && !refused.length) return rows;
-    return rows.map((r) => { const o = { ...r }; for (const [from, to] of entries) if (from in o) { o[to] = o[from]; delete o[from]; } for (const from of refused) delete o[from]; return o; });
+    // Column renames are worked out ALL AT ONCE, then applied to each ORIGINAL row, so the order of the entries never matters
+    // (swaps a -> b with b -> a, and chains a -> b with b -> c, both work).
+    // A rename is refused when its target is already a column the vendor has and that column is not itself being moved away by a rename that survives,
+    // or when two columns want the same name. Refusing one rename can free or block others, so this repeats until nothing changes.
+    let kept = Object.entries(map).filter(([from, to]) => from !== to);
+    if (!kept.length) return rows;
+    const have = new Set(fields), targets = new Set(kept.map(([, to]) => to));
+    for (const r of rows) { for (const to of targets) if (!have.has(to) && to in r) have.add(to); } // a column that exists only in later rows still counts
+    const refused = [];
+    for (let again = true; again;) {
+      const moving = new Set(kept.map(([from]) => from)), used = new Set(), next = [];
+      for (const e of kept) {
+        const [from, to] = e;
+        if ((have.has(to) && !moving.has(to)) || used.has(to)) { if (dropRefused?.has(to)) refused.push(from); continue; }
+        used.add(to); next.push(e);
+      }
+      again = next.length !== kept.length; kept = next;
+    }
+    if (!kept.length && !refused.length) return rows;
+    const gone = [...kept.map(([from]) => from), ...refused];
+    return rows.map((r) => { const o = { ...r }; for (const from of gone) delete o[from]; for (const [from, to] of kept) if (from in r) o[to] = r[from]; return o; });
   }
   // ---------- numbers: XML / CSV / SOAP vendors send "1.02" as text; the feed gives the website real numbers ----------
   // Only the standard numeric columns, and only text that is a plain decimal number. Stock and certificate numbers (which can start with 0),
