@@ -68,7 +68,19 @@ function findRecords(node, { noSingle = false } = {}) {
   return [];
 }
 
-function pickRecords(data, recordPath, { json = false } = {}) {
+function pickRecords(data, recordPath, opts = {}) {
+  // A vendor status line such as {"MESSAGE":[{"ErrorMessage":"Invalid token","ErrorCode":"0"}],"TABLE":[]} must say what it says, not "0 stones".
+  // If the stone list itself is full, the list wins whatever wording the status uses ("OK", "Done"...).
+  const status = isObj(data) && Array.isArray(data.MESSAGE) && isObj(data.MESSAGE[0]) ? data.MESSAGE[0].ErrorMessage : null;
+  const bad = typeof status === 'string' && status.trim() && !/^success/i.test(status.trim()) ? status.trim().slice(0, 200) : null;
+  if (!bad) return pickRows(data, recordPath, opts);
+  let rows = [];
+  try { rows = pickRows(data, recordPath, opts); } catch (e) { if (!(e instanceof PayloadError)) throw e; }
+  if (rows.length) return rows;
+  throw new PayloadError(`The vendor answered with an error instead of stock: ${bad}`);
+}
+
+function pickRows(data, recordPath, { json = false } = {}) {
   const scoped = recordPath ? dig(data, recordPath) : data;
   if (recordPath && scoped === undefined) throw new PayloadError(`recordPath "${recordPath}" not found in supplier response`);
   if (Array.isArray(scoped)) return scoped.map((r) => (isObj(r) ? r : { value: r }));

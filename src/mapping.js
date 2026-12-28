@@ -2,7 +2,7 @@
 // Each list is in priority order: if a vendor has several columns that could mean the same thing (e.g. a list "Rate" and a "NetRate"),
 // the one named earliest in its list wins, and the others keep their own names.
 const DICT = {
-  stockId: 'stockid stockno stoneid stoneno finishno loatno lotno packetno packet refno ref reference sku stone id stock',
+  stockId: 'stockno stockid stoneid stoneno finishno loatno lotno packetno packet refno ref reference sku stone id stock',
   shape: 'shape shp',
   carat: 'carat carats cts ct weight crtvvt size',
   color: 'color colour col',

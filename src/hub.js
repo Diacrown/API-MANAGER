@@ -986,9 +986,9 @@ export function createHub({
     request.preview = `POST ${request.endpoint}\nSOAPAction: "${request.soapAction}"\n\n${body}`;
     let result;
     try { result = await gated(s, () => callOp(s, op, params)); } catch (e) { const m = scrub(s, e.message); log({ kind: 'console', vendor: id, ok: false, detail: `${op}: ${m}` }); return { ok: false, request, ms: now() - t0, error: m }; }
-    const raw = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+    const raw = scrub(s, typeof result === 'string' ? result : JSON.stringify(result, null, 2));
     let parsed;
-    try { const p = parsePayload(result, { recordPath: s.response?.recordPath }); parsed = { format: p.format, ...summarise(p.rows) }; } catch (e) { parsed = { error: e.message }; }
+    try { const p = parsePayload(result, { recordPath: s.response?.recordPath }); parsed = { format: p.format, ...summarise(p.rows) }; } catch (e) { parsed = { error: scrub(s, e.message) }; }
     log({ kind: 'console', vendor: id, ok: true, detail: `${op}: ${raw.length} chars`, ms: now() - t0 });
     return { ok: true, request, ms: now() - t0, rawLength: raw.length, raw: raw.slice(0, 200_000), truncated: raw.length > 200_000, parsed };
   }

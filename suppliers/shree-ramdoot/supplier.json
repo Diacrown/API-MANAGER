@@ -1,0 +1,57 @@
+{
+  "id": "shree-ramdoot",
+  "name": "Shree Ramdoot Gems",
+  "status": "unverified",
+  "protocol": "soap-1.1",
+  "endpoint": "http://api.srd.world/webservice.asmx",
+  "wsdl": "http://api.srd.world/webservice.asmx?WSDL",
+  "soap": {
+    "namespace": "http://www.axoneinfotech.com/",
+    "operation": "GetSearchDiamondWithoutPrameters_JSON",
+    "soapAction": "http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_JSON",
+    "resultElement": "GetSearchDiamondWithoutPrameters_JSONResult"
+  },
+  "params": [
+    {
+      "name": "Token",
+      "env": "SHREE_RAMDOOT_TOKEN"
+    }
+  ],
+  "response": {
+    "recordPath": "TABLE"
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter the Token from SRD's 'STOCK API ACCESS' e-mail (SHREE_RAMDOOT_TOKEN). Copy it from the original e-mail, with no spaces at either end.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. It reads the service description, checks the operation name, reads the stock and marks the vendor live. If it says the operation was not found, it lists the real operation names: send them to your developer.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and check the fields and the price column (net price per carat vs list price). The reply layout is not documented here. Save the mapping."
+    },
+    {
+      "text": "The address is plain http, so the token travels unencrypted. Ask SRD for an https address and update the Endpoint and WSDL on the Connection tab."
+    },
+    {
+      "text": "If SRD only accepts calls from approved addresses and refuses the call, give them your hub server's public (static) IP address. Your admin or the cloud console shows it."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
+  "notes": [
+    "Set up from SRD's 'STOCK API ACCESS' e-mail: a Token, the API link http://api.srd.world/webservice.asmx and a help document at https://srd.world/images/APIHelpDesk.pdf.",
+    "The help document has not been read: it could not be fetched from the build environment. The operation GetSearchDiamondWithoutPrameters_JSON and the namespace are copied from Shree Krishna's service, which has the same address style (webservice.asmx) and the same Token login. Auto-setup checks them against SRD's own WSDL and corrects the namespace and SOAPAction.",
+    "Assumed reply shape (as for Shree Krishna): plain or SOAP-wrapped JSON {\"MESSAGE\":[...status...],\"TABLE\":[...stones...]}. The stones are taken from TABLE. If SRD's reply differs, auto-setup shows a clear error and the recordPath on the Connection tab can be changed.",
+    "The Token is set on the Credentials tab as SHREE_RAMDOOT_TOKEN - it is not stored in these files. It was shared in an e-mail screenshot: ask SRD to issue a new one if it was passed around.",
+    "Not verified with a real token from this sandbox: it cannot reach api.srd.world."
+  ]
+}

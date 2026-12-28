@@ -214,7 +214,7 @@ test('Paladiya folder loads cleanly with the right credential and warns about pl
 test('Shree Krishna: SOAP call with only the Token; the JSON text inside the result element is parsed', async () => {
   const http = await import('node:http');
   const seen = [];
-  const rowsJson = JSON.stringify(Array.from({ length: 12 }, (_, i) => ({ StockNo: `SK${i}`, Shape: 'RD', Carat: 1 + i / 10, Color: 'F', Clarity: 'VS1', NetRate: 900 + i })));
+  const rowsJson = JSON.stringify({ MESSAGE: [{ ErrorMessage: 'Success', ErrorCode: '1', AlertTypeCode: '0' }], TABLE: Array.from({ length: 12 }, (_, i) => ({ StockNo: `SK${i}`, Shape: 'RD', Carat: 1 + i / 10, Color: 'F', Clarity: 'VS1', NetRate: 900 + i })) });
   const srv = http.createServer((req, res) => {
     let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
       seen.push({ action: req.headers.soapaction, body: b });
@@ -239,6 +239,56 @@ test('Shree Krishna: SOAP call with only the Token; the JSON text inside the res
     const s = await hub.getStock('shree-krishna');
     assert.equal(s.count, 12); assert.equal(s.items[0].pricePerCarat, 900); assert.equal(s.items[0].stockId, 'SK0');
     assert.ok(!JSON.stringify(hub.events()).includes('demo-token'));
+  } finally { srv.close(); }
+});
+
+async function skServer(replyFor) {
+  const http = await import('node:http');
+  const srv = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { const r = replyFor(b); res.writeHead(200, { 'Content-Type': r.type }); res.end(r.body); });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { srv, base: `http://127.0.0.1:${srv.address().port}` };
+}
+function skHub(base, env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ven-'));
+  const cfg = shipped('shree-krishna'); cfg.endpoint = `${base}/ws.asmx`; delete cfg.wsdl;
+  fs.mkdirSync(path.join(dir, 'suppliers', 'shree-krishna'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'suppliers', 'shree-krishna', 'supplier.json'), JSON.stringify(cfg));
+  return createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env });
+}
+const skTable = (n) => ({ MESSAGE: [{ ErrorMessage: 'Success', ErrorCode: '1', AlertTypeCode: '0' }], TABLE: Array.from({ length: n }, (_, i) => ({ STOCK_ID: `id-${i}`, StockNo: `SK${i}`, Shape: 'ROUND', Carat: 0.3 + i / 100, Color: 'D', Clarity: 'VS1', NetRate: 1000 + i })) });
+
+test('Shree Krishna: a PLAIN JSON reply (no SOAP envelope) is read, and the stones come from TABLE not from the MESSAGE line', async () => {
+  const { srv, base } = await skServer(() => ({ type: 'application/json', body: JSON.stringify(skTable(15)) }));
+  try {
+    const hub = skHub(base, { SHREE_KRISHNA_TOKEN: 'demo-token' });
+    const r = await hub.autoSetup('shree-krishna');
+    assert.equal(r.ok, true, JSON.stringify(r.steps));
+    const s = await hub.getStock('shree-krishna');
+    assert.equal(s.count, 15); assert.equal(s.items[0].stockId, 'SK0');
+    assert.ok(!s.items.some((x) => 'ErrorMessage' in x), 'the status line must never become a stone');
+  } finally { srv.close(); }
+});
+
+test('Shree Krishna: a rejected token shows the vendor message, not "0 stones" and not the token', async () => {
+  const bad = { MESSAGE: [{ ErrorMessage: 'Invalid token', ErrorCode: '0', AlertTypeCode: '0' }], TABLE: [] };
+  const { srv, base } = await skServer(() => ({ type: 'application/json', body: JSON.stringify(bad) }));
+  try {
+    const hub = skHub(base, { SHREE_KRISHNA_TOKEN: 'demo-token' });
+    const r = await hub.autoSetup('shree-krishna');
+    assert.equal(r.ok, false);
+    const text = JSON.stringify(r);
+    assert.match(text, /Invalid token/); assert.ok(!text.includes('demo-token'));
+  } finally { srv.close(); }
+});
+
+test('SOAP reply that is not JSON, XML or a SOAP envelope still fails with a clear message', async () => {
+  const { srv, base } = await skServer(() => ({ type: 'text/html', body: '<html>gateway error</html>' }));
+  try {
+    const hub = skHub(base, { SHREE_KRISHNA_TOKEN: 'demo-token' });
+    const r = await hub.autoSetup('shree-krishna');
+    assert.equal(r.ok, false); assert.match(JSON.stringify(r), /No GetSearchDiamondWithoutPrameters_JSONResponse|not XML|gateway/);
   } finally { srv.close(); }
 });
 

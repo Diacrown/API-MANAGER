@@ -46,6 +46,9 @@ export async function callSoap({ endpoint, namespace, operation, soapAction, res
     throw new SoapError(`Could not reach ${endpoint}: ${e.cause?.code || e.message}`, { cause: e });
   }
   const text = await res.text();
+  // Some vendors answer the SOAP call with plain JSON (no envelope at all). A SOAP reply always starts with "<", so JSON is told apart
+  // BEFORE any XML reading: a stray "<" inside one stone's comment must not break the whole refresh.
+  if (res.ok && /^[[{]/.test(text.replace(/^\uFEFF/, '').trimStart())) return text;
   let doc;
   try {
     doc = envParser.parse(text);
