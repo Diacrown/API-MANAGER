@@ -7,11 +7,91 @@
   "wsdl": "http://api.srd.world/webservice.asmx?WSDL",
   "soap": {
     "namespace": "http://www.axoneinfotech.com/",
-    "operation": "GetSearchDiamondWithoutPrameters_JSON",
-    "soapAction": "http://www.axoneinfotech.com/GetSearchDiamondWithoutPrameters_JSON",
-    "resultElement": "GetSearchDiamondWithoutPrameters_JSONResult"
+    "operation": "GetSearchDiamond_JSON",
+    "soapAction": "http://www.axoneinfotech.com/GetSearchDiamond_JSON",
+    "resultElement": "GetSearchDiamond_JSONResult"
   },
   "params": [
+    {
+      "name": "Shape",
+      "value": ""
+    },
+    {
+      "name": "Color",
+      "value": ""
+    },
+    {
+      "name": "Clarity",
+      "value": ""
+    },
+    {
+      "name": "Cut",
+      "value": ""
+    },
+    {
+      "name": "Polish",
+      "value": ""
+    },
+    {
+      "name": "Symm",
+      "value": ""
+    },
+    {
+      "name": "Flour",
+      "value": ""
+    },
+    {
+      "name": "Lab",
+      "value": ""
+    },
+    {
+      "name": "FromSize",
+      "value": ""
+    },
+    {
+      "name": "ToSize",
+      "value": ""
+    },
+    {
+      "name": "FromLength",
+      "value": ""
+    },
+    {
+      "name": "ToLength",
+      "value": ""
+    },
+    {
+      "name": "FromWidth",
+      "value": ""
+    },
+    {
+      "name": "ToWidth",
+      "value": ""
+    },
+    {
+      "name": "FromHeight",
+      "value": ""
+    },
+    {
+      "name": "ToHeight",
+      "value": ""
+    },
+    {
+      "name": "FromTablePer",
+      "value": ""
+    },
+    {
+      "name": "ToTablePer",
+      "value": ""
+    },
+    {
+      "name": "FromDepthPer",
+      "value": ""
+    },
+    {
+      "name": "ToDepthPer",
+      "value": ""
+    },
     {
       "name": "Token",
       "env": "SHREE_RAMDOOT_TOKEN"
@@ -49,7 +129,8 @@
   ],
   "notes": [
     "Set up from SRD's 'STOCK API ACCESS' e-mail: a Token, the API link http://api.srd.world/webservice.asmx and a help document at https://srd.world/images/APIHelpDesk.pdf.",
-    "The help document has not been read: it could not be fetched from the build environment. The operation GetSearchDiamondWithoutPrameters_JSON and the namespace are copied from Shree Krishna's service, which has the same address style (webservice.asmx) and the same Token login. Auto-setup checks them against SRD's own WSDL and corrects the namespace and SOAPAction.",
+    "SRD's service (read from its own WSDL by auto-setup) offers GetSearchDiamond_JSON / _XML / _Dataset only. It does NOT have the 'WithoutPrameters' methods that Shree Krishna's service has. So the hub calls GetSearchDiamond_JSON with the Token and all 20 filters left blank. Shree Krishna's documentation (same software) says blank filters return the whole stock: this is assumed to be the same here and is not verified.",
+    "The help document has not been read: it could not be fetched from the build environment. The namespace is copied from Shree Krishna's service; auto-setup checks it against SRD's WSDL and corrects it.",
     "Assumed reply shape (as for Shree Krishna): plain or SOAP-wrapped JSON {\"MESSAGE\":[...status...],\"TABLE\":[...stones...]}. The stones are taken from TABLE. If SRD's reply differs, auto-setup shows a clear error and the recordPath on the Connection tab can be changed.",
     "The Token is set on the Credentials tab as SHREE_RAMDOOT_TOKEN - it is not stored in these files. It was shared in an e-mail screenshot: ask SRD to issue a new one if it was passed around.",
     "Not verified with a real token from this sandbox: it cannot reach api.srd.world."

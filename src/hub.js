@@ -296,7 +296,7 @@ export function createHub({
       o.soap = soap;
     }
     if (cfg.params !== undefined) {
-      if (!Array.isArray(cfg.params) || cfg.params.length > 8) bad('"params" must be a list (max 8)');
+      if (!Array.isArray(cfg.params) || cfg.params.length > 30) bad('"params" must be a list (max 30)');
       o.params = cfg.params.map((p) => {
         if (!NAME_RE.test(p?.name ?? '')) bad(`Parameter name "${p?.name}" is not a valid XML name`);
         const r = { name: p.name };

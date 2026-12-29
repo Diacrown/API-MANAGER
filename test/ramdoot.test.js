@@ -26,7 +26,7 @@ function hubFor(base, env, { wsdl = false } = {}) {
   return createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env });
 }
 const table = (n) => ({ MESSAGE: [{ ErrorMessage: 'Success', ErrorCode: '1', AlertTypeCode: '0' }], TABLE: Array.from({ length: n }, (_, i) => ({ STOCK_ID: `guid-${i}`, StockNo: `SRD${i}`, Shape: 'ROUND', Carat: 0.5 + i / 100, Color: 'E', Clarity: 'VS2', NetRate: 800 + i })) });
-const envelope = (json) => `<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetSearchDiamondWithoutPrameters_JSONResponse xmlns="http://www.axoneinfotech.com/"><GetSearchDiamondWithoutPrameters_JSONResult>${json.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</GetSearchDiamondWithoutPrameters_JSONResult></GetSearchDiamondWithoutPrameters_JSONResponse></soap:Body></soap:Envelope>`;
+const envelope = (json) => `<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetSearchDiamond_JSONResponse xmlns="http://www.axoneinfotech.com/"><GetSearchDiamond_JSONResult>${json.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</GetSearchDiamond_JSONResult></GetSearchDiamond_JSONResponse></soap:Body></soap:Envelope>`;
 
 test('Shree Ramdoot folder loads cleanly, asks for exactly the token, warns about plain http, holds no secret', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'srd-'));
@@ -37,7 +37,10 @@ test('Shree Ramdoot folder loads cleanly, asks for exactly the token, warns abou
   assert.equal(s.https, false);
   assert.equal(hub.get('shree-ramdoot').status, 'unverified');
   const cfg = shipped();
-  assert.deepEqual(cfg.params, [{ name: 'Token', env: 'SHREE_RAMDOOT_TOKEN' }]); // only the NAME of the setting, never a value
+  assert.equal(cfg.soap.operation, 'GetSearchDiamond_JSON'); // SRD has no "WithoutPrameters" method (its WSDL lists only the filter methods)
+  assert.deepEqual(cfg.params.filter((p) => p.env), [{ name: 'Token', env: 'SHREE_RAMDOOT_TOKEN' }]); // only the NAME of the setting, never a value
+  assert.equal(cfg.params.length, 21);
+  assert.ok(cfg.params.filter((p) => !p.env).every((p) => p.value === ''), 'every filter is sent blank');
   for (const f of ['supplier.json', 'API.md']) {
     const text = fs.readFileSync(path.join(ROOT, 'suppliers', 'shree-ramdoot', f), 'utf8');
     assert.ok(!/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text), `${f} must not contain a token-like id`);
@@ -53,6 +56,9 @@ test('Shree Ramdoot: plain-JSON reply is read from TABLE; the token goes out as 
     const r = await hub.autoSetup('shree-ramdoot');
     assert.equal(r.ok, true, JSON.stringify(r.steps));
     assert.match(seen[0].body, /<Token>demo-token<\/Token>/);
+    assert.match(seen[0].body, /<GetSearchDiamond_JSON xmlns="http:\/\/www\.axoneinfotech\.com\/">/);
+    for (const f of ['Shape', 'Color', 'Clarity', 'FromSize', 'ToDepthPer']) assert.match(seen[0].body, new RegExp(`<${f}></${f}>`), `${f} is sent blank`);
+    assert.ok(seen[0].body.indexOf('<Shape>') < seen[0].body.indexOf('<Token>'), 'Token last, as in the WSDL order');
     const s = await hub.getStock('shree-ramdoot');
     assert.equal(s.count, 14); assert.equal(s.items[0].stockId, 'SRD0'); assert.equal(s.items[0].pricePerCarat, 800);
     assert.ok(!s.items.some((x) => 'ErrorMessage' in x));

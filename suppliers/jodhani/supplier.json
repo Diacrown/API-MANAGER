@@ -1,0 +1,60 @@
+{
+  "id": "jodhani",
+  "name": "Jodhani Brothers",
+  "status": "unverified",
+  "protocol": "soap-1.1",
+  "endpoint": "https://jodhani.in/web_services/jodhani.asmx",
+  "wsdl": "https://jodhani.in/web_services/jodhani.asmx?WSDL",
+  "soap": {
+    "namespace": "http://tempuri.org/",
+    "operation": "Stock_API",
+    "soapAction": "http://tempuri.org/Stock_API",
+    "resultElement": "Stock_APIResult"
+  },
+  "params": [
+    {
+      "name": "user_name",
+      "env": "JODHANI_USERNAME"
+    },
+    {
+      "name": "password",
+      "env": "JODHANI_PASSWORD"
+    }
+  ],
+  "response": {
+    "recordPath": null
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter the Jodhani user name (JODHANI_USERNAME) and password (JODHANI_PASSWORD) exactly as Jodhani gave them. Copy and paste; no spaces at either end. The password contains symbols, so do not retype it.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. It reads Jodhani's service description, checks the Stock_API operation, logs in, reads the stock and marks the vendor live.",
+      "check": "live"
+    },
+    {
+      "text": "Open the Field mapping tab and check the fields and the price column (net price per carat vs list price). The reply layout is not documented here. Save the mapping."
+    },
+    {
+      "text": "Ask Jodhani to issue a new password if this one was shared in chat or e-mail, then update it on the Credentials tab."
+    },
+    {
+      "text": "If Jodhani only accepts calls from approved addresses and refuses the call, give them your hub server's public (static) IP address."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
+  "notes": [
+    "Jodhani gave the address https://jodhani.in/web_services/jodhani.asmx/Stock_API with two inputs: user_name and password. That form is the plain-web version of the Stock_API operation of the ASMX service jodhani.asmx. The hub uses the same operation through SOAP 1.1 on jodhani.asmx, as it does for Akarsh Exports, and auto-setup checks the namespace and SOAPAction against Jodhani's own WSDL.",
+    "The user name and password are set on the Credentials tab (JODHANI_USERNAME, JODHANI_PASSWORD) - they are not stored in these files. They were shared in chat.",
+    "The reply layout is not documented: auto-setup detects the format (JSON text, XML text or a data set) and suggests a field mapping.",
+    "Not verified from this sandbox: it cannot reach jodhani.in. If SOAP is refused, the plain web form (POST user_name and password to the Stock_API address) is the fallback."
+  ]
+}

@@ -11,11 +11,13 @@ Status: **unverified** (never called with a real token from the build environmen
 | Help document | https://srd.world/images/APIHelpDesk.pdf (not yet read: please add it to `source/`) |
 | Credential name in the hub | `SHREE_RAMDOOT_TOKEN` (Credentials tab; never stored in these files) |
 
-## What is assumed
-SRD's address style and Token login match Shree Krishna's service, so this vendor starts from the same method,
-`GetSearchDiamondWithoutPrameters_JSON`, and the same reply shape (`MESSAGE` status line + `TABLE` list of stones).
-**Run auto-setup**: it reads SRD's own WSDL, corrects the namespace and SOAPAction, and lists the real operation
-names if this one does not exist.
+## What is used
+SRD's service offers only `GetSearchDiamond_JSON`, `_XML` and `_Dataset` (read from its WSDL by auto-setup); it has no
+"WithoutPrameters" method. The hub calls **`GetSearchDiamond_JSON`** with the `Token` and the 20 filters
+(`Shape, Color, Clarity, Cut, Polish, Symm, Flour, Lab, FromSize ... ToDepthPer`) all **blank**. Shree Krishna's
+documentation (same software) says blank filters return the whole stock; this is assumed for SRD and **not verified**.
+The reply is assumed to be JSON of the form `MESSAGE` (status line) + `TABLE` (the stones).
+**Run auto-setup** to confirm: it corrects the namespace and SOAPAction from SRD's own WSDL.
 
 ## Open questions for SRD
 - Is the price the net price per carat or the list price? What do the discount columns mean?
