@@ -1,0 +1,49 @@
+{
+  "id": "sjw-shivam",
+  "name": "SJW Shivam Jems",
+  "status": "unverified",
+  "protocol": "soap-1.1",
+  "endpoint": "https://sjworldapi.azurewebsites.net/share/sjapi.asmx",
+  "wsdl": "https://sjworldapi.azurewebsites.net/share/sjapi.asmx?WSDL",
+  "soap": {
+    "namespace": "http://tempuri.org/",
+    "operation": "GetData",
+    "soapAction": "http://tempuri.org/GetData",
+    "resultElement": "GetDataResult"
+  },
+  "params": [],
+  "response": {
+    "recordPath": null
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the vendor's GetData page (the address ends sjapi.asmx?op=GetData) and note the input fields it lists (for example a user name and password, or a key). Tell the person who maintains the hub, or add them as parameters on the Connection tab with a credential name for each."
+    },
+    {
+      "text": "Open the Credentials tab and enter the values the vendor gave you for those fields."
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. It reads the service description, corrects the names, tries the call and reads the stock.",
+      "check": "live"
+    },
+    {
+      "text": "If auto-setup says the vendor was NOT marked live, open the Field mapping tab, map the stone id and carat columns, save, then set the status to Live."
+    },
+    {
+      "text": "Open the Field mapping tab and check the price column (net or list). Save the mapping."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
+  "notes": [
+    "An ASMX web service with one operation, GetData. The vendor's address (sjapi.asmx?op=GetData) was given without any input fields or login, so no parameters are configured yet: add the inputs that the GetData page lists, each with a credential name, so the real values stay out of this file.",
+    "The namespace and SOAPAction follow the usual ASMX default (http://tempuri.org/); auto-setup reads the WSDL and corrects them if the vendor uses others.",
+    "This was written without being able to reach the vendor from where it was built, so nothing here is verified against the live service."
+  ]
+}

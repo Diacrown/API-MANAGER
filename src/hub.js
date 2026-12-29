@@ -1022,7 +1022,7 @@ export function createHub({
               const renamed = s.params.map((p, i) => ({ ...p, name: w.params[i].name }));
               if (renamed.some((p, i) => p.name !== s.params[i].name)) changed.push('parameter names');
               patch.params = renamed;
-            } else changed.push(`(WSDL lists ${w.params.length} parameters but ${s.params.length} are configured - left unchanged)`);
+            } else changed.push(`(WSDL lists ${w.params.length} parameter${w.params.length === 1 ? '' : 's'}${w.params.length ? `: ${w.params.map((p) => p.name).join(', ')}` : ''} but ${s.params.length} ${s.params.length === 1 ? 'is' : 'are'} configured - left unchanged)`);
             s = validate(patch, s); saveConfig(s);
             step('Read WSDL', true, changed.length ? `Updated ${changed.join(', ')}` : 'Settings already match the WSDL');
           }
