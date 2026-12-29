@@ -1078,6 +1078,12 @@ export function createHub({
     fx, rates: () => fx.status(), setRates: (b, o) => { try { return fx.set(b, o); } catch (e) { throw asHubError(e); } }, refreshRates: async () => { try { return await fx.refresh({ throttle: true }); } catch (e) { throw asHubError(e); } },
     historyList, historyRestore, paths: () => ({ suppliersDir, dataDir: path.dirname(snapshotDir) }),
     getStock, uploadStock, peekStock, touch, feedSources, changesFor, changeEvents, changeDaily, refresh: (id) => getStock(id, { force: true }), exportCsv, testCall, autoSetup, events: () => events, log,
+    /** The saved stones of a vendor as they would be published (markup included), whatever its status: for the read-only comparison command. */
+    stonesFor: (id) => {
+      const s = get(id), snap = readSnapshot(id);
+      if (!snap) return fs.existsSync(snapFile(id)) ? { name: s.name, status: s.status, unreadable: true } : null; // a saved file that cannot be read is not the same as no file
+      return { name: s.name, status: s.status, fetchedAt: snap.fetchedAt, items: view(s, snap).items };
+    },
     rawFields: (id) => readSnapshot(id)?.fields ?? [],
     suggest: (id) => suggestMapping((readSnapshot(id)?.fields) ?? []),
     sample: (id) => { const s = readSnapshot(id); return s ? s.rows.slice(0, 5) : []; },

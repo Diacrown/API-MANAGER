@@ -25,6 +25,7 @@ const usage = `Usage: node src/cli.js <command>
                              fetch stock (cached). --raw saves the untouched supplier response to data/raw/
   serve [--open]             start the admin console + vendor API (--open also opens your browser)
   reset-2fa [owner|<user id>]  turn two-factor login off for everyone (or one person) - lost phone and recovery codes. Needs access to the server
+  compare [id...]            compare the saved stock of vendors field by field (read-only; counts and percentages only)
   docs                       regenerate docs/SUPPLIERS.md`;
 
 try {
@@ -88,6 +89,28 @@ try {
     if (!files.length) { console.log(only ? `No two-factor setup found for "${only}".` : 'Two-factor login was not set up.'); process.exit(only ? 1 : 0); }
     for (const f of files) { console.log(`Removing ${path.join(dir, f)}`); fs.rmSync(path.join(dir, f), { force: true }); }
     console.log('Two-factor login is now off for them (a running hub notices within a moment, no restart needed). Sign in with the password, then turn it on again under Security.');
+  } else if (cmd === 'compare') {
+    const { analyse, render } = await import('./compare.js');
+    const known = hub.list();
+    const bad = rest.filter((a) => a.startsWith('-'));
+    if (bad.length) { console.log('Usage: node src/cli.js compare [vendor-id ...]\nWith no ids it compares every vendor that has saved stock. It only reads saved data: no vendor is called and nothing is changed.'); process.exit(bad.every((a) => a === '--help' || a === '-h') ? 0 : 1); }
+    const ids = rest;
+    const unknown = ids.filter((i) => !known.some((v) => v.id === i));
+    if (unknown.length) { console.error(`Unknown vendor id: ${unknown.join(', ')}\nKnown ids: ${known.map((v) => v.id).join(', ')}`); process.exit(1); }
+    const reports = {}, names = {}, live = [], none = [], trouble = [];
+    for (const v of known) {
+      if (ids.length && !ids.includes(v.id)) continue;
+      try {
+        const got = hub.stonesFor(v.id);
+        if (!got) { none.push(v.name); continue; }
+        if (got.unreadable) { trouble.push(`${v.name}: its saved data could not be read (damaged file?). Run auto-setup again.`); continue; }
+        reports[v.id] = analyse(got.items); names[v.id] = `${got.name}${got.status === 'live' ? '' : ` [${got.status}]`}`;
+        if (got.status === 'live') live.push(v.id);
+      } catch (e) { trouble.push(`${v.name}: could not be compared (${e.message})`); }
+    }
+    const refIds = live.length >= 2 ? live : Object.keys(reports); // vendors that are not live are measured against the live ones, never the reverse
+    const notes = [...(none.length ? [`No saved stock yet (run auto-setup): ${none.join(', ')}`] : []), ...trouble];
+    console.log(render(reports, names, { refIds }) + (notes.length ? `\nNOT INCLUDED\n  ${notes.join('\n  ')}\n` : ''));
   } else if (cmd === 'docs') {
     const rows = hub.list().map((s) => `| ${s.name} | \`${s.id}\` | ${s.status} | ${s.protocol} | ${s.https ? 'https' : '**http (insecure)**'} | [API.md](../${s.docs}) |`);
     fs.writeFileSync(path.join(ROOT, 'docs', 'SUPPLIERS.md'),
