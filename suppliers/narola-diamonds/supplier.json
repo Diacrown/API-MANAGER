@@ -1,0 +1,68 @@
+{
+  "id": "narola-diamonds",
+  "name": "Narola Diamonds",
+  "status": "unverified",
+  "protocol": "rest",
+  "endpoint": "https://apichn.narola.in/admin/StockShare/StockShareAPIResult",
+  "rest": {
+    "method": "GET",
+    "auth": {
+      "type": "none"
+    },
+    "pathParams": [],
+    "query": [
+      {
+        "name": "username",
+        "env": "NAROLA_USERNAME"
+      },
+      {
+        "name": "Access_Key",
+        "env": "NAROLA_ACCESS_KEY"
+      }
+    ],
+    "headers": [],
+    "body": {
+      "type": "none",
+      "fields": []
+    },
+    "pagination": {
+      "type": "none"
+    }
+  },
+  "response": {
+    "recordPath": null
+  },
+  "fieldMap": {},
+  "cache": {
+    "ttlSeconds": 900
+  },
+  "timeoutSeconds": 180,
+  "setup": [
+    {
+      "text": "Open the Credentials tab and enter the username (NAROLA_USERNAME) and the access key (NAROLA_ACCESS_KEY) from Narola's address.",
+      "check": "credentials"
+    },
+    {
+      "text": "On the Overview tab, click Run auto-setup. There is no vendor document, so it detects the format and fields itself.",
+      "check": "live"
+    },
+    {
+      "text": "If auto-setup says the vendor was NOT marked live, open the Field mapping tab, map the stone id and carat columns, save, then set the status to Live."
+    },
+    {
+      "text": "If only part of the stock arrives, open the Connection tab and check Pagination."
+    },
+    {
+      "text": "Open the Field mapping tab and check the price column (net or list). Save the mapping."
+    },
+    {
+      "text": "When the mapping is final, set a markup on the Pricing page."
+    }
+  ],
+  "notes": [
+    "Narola's address carries the username and the access key as two query parameters (?username=<user>&Access_Key=<key>). The hub keeps both out of this file: they are filled in from NAROLA_USERNAME and NAROLA_ACCESS_KEY (set them on the Credentials tab) and added to the request.",
+    "The address is https, so the key is encrypted in transit. It will still appear in the vendor's own server logs, as with any key in a URL.",
+    "No vendor document was supplied, so the response layout, paging and any request limit are unknown. Auto-setup detects JSON/XML/CSV and the fields and suggests a mapping.",
+    "Not verified against the live service yet: the hub's network cannot reach the vendor from where this was built; the first auto-setup on the server is the real test."
+  ]
+}
