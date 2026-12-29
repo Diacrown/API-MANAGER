@@ -104,3 +104,23 @@ test('Jodhani: with a login missing, nothing is sent to the vendor', async () =>
     assert.equal(r.ok, false); assert.equal(seen.length, 0);
   } finally { srv.close(); }
 });
+
+test('auto-setup does not mark a vendor live when the rows it gets back are not stones (one message row, no recognised columns)', async () => {
+  const http = await import('node:http');
+  const srv = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify([{ Result: 'No data found for this user', Code: 7 }])); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jod-'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'suppliers', 'm-suresh', 'supplier.json'), 'utf8'));
+    cfg.id = 'odd'; cfg.name = 'Odd'; cfg.endpoint = `http://127.0.0.1:${srv.address().port}/x`; cfg.status = 'unverified';
+    fs.mkdirSync(path.join(dir, 'suppliers', 'odd'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'suppliers', 'odd', 'supplier.json'), JSON.stringify(cfg));
+    const hub = createHub({ suppliersDir: path.join(dir, 'suppliers'), snapshotDir: path.join(dir, 'snap'), envFile: path.join(dir, '.env'), env: {} });
+    const r = await hub.autoSetup('odd');
+    assert.equal(r.ok, false, JSON.stringify(r.steps));
+    assert.equal(hub.get('odd').status, 'unverified', 'must stay out of the feed');
+    const last = r.steps[r.steps.length - 1];
+    assert.equal(last.name, 'Go live'); assert.equal(last.ok, false); assert.match(last.detail, /NOT marked live/);
+    assert.deepEqual(hub.feedSources?.('*')?.map?.((s) => s.id) ?? [], [], 'nothing from this vendor may reach the feed');
+  } finally { srv.close(); }
+});

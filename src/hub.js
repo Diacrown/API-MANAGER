@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSoap, inspectWsdl, buildEnvelope } from './soap.js';
 import { parsePayload } from './parse.js';
-import { suggestMapping, normName, PRICE_WORDS } from './mapping.js';
+import { suggestMapping, normName, PRICE_WORDS, CANONICAL_FIELDS } from './mapping.js';
 import { writeEnvVar } from './envfile.js';
 import { createChangeStore, diffItems } from './changes.js';
 import { parseCsv, decodeText, CsvError } from './csv.js';
@@ -1066,9 +1066,19 @@ export function createHub({
       if (Object.keys(sug).length) { next.fieldMap = sug; step('Field mapping', true, `Suggested ${Object.keys(sug).length} of ${snap.fields.length} fields - review them in the Mapping tab`); }
       else step('Field mapping', false, 'No standard field names recognised - map them manually');
     }
+    // A vendor goes live only when its columns are understood: a stone id and a carat weight must be mapped. Otherwise unreadable rows (an error message, a
+    // list of the wrong thing) would be published into the feed.
+    const mapped = new Set([...Object.values(next.fieldMap ?? s.fieldMap ?? {}), ...snap.fields.filter((f) => CANONICAL_FIELDS.includes(f))]); // columns already named like ours need no mapping
+    const understood = mapped.has('stockId') && mapped.has('carat');
+    if (next.status && !understood) delete next.status;
     s = validate(next, s); saveConfig(s);
+    if (!understood && s.status === 'unverified') {
+      step('Go live', false, `${snap.count} items cached, but the stone id or the carat column was not recognised, so the vendor was NOT marked live. Open the Field mapping tab, map them, save, then set the status to Live.`);
+      log({ kind: 'setup', vendor: id, ok: false, detail: `${snap.count} items cached; fields not recognised, left unverified` });
+      return { ok: false, steps, summary: summary(s) };
+    }
     step('Go live', true, next.status ? `${snap.count} items cached. Vendor marked live.` : `${snap.count} items cached. Status left as "${s.status}".`);
-    log({ kind: 'setup', vendor: id, ok: true, detail: `live with ${snap.count} items` });
+    log({ kind: 'setup', vendor: id, ok: true, detail: next.status ? `live with ${snap.count} items` : `${snap.count} items cached` });
     return { ok: true, steps, summary: summary(s) };
   }
 
