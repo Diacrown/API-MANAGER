@@ -119,12 +119,62 @@ function parseCsv(text, delimiter) {
   return rest.map((r) => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])));
 }
 
+
+const LOOKS_JSON = /^(\{\s*"|\[\s*(\{|\[|"|-?\d|\]|true|false|null))/; // how real JSON begins: an object's first key, or an array's first value
+const ESC = { '"': 1, '\\': 1, '/': 1, b: 1, f: 1, n: 1, r: 1, t: 1 };
+/** Repairs the usual small defects of vendor JSON. Never invents data: it only escapes, drops or nulls the offending characters. */
+export function repairJson(t) {
+  let out = '', inStr = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) {
+      if (c === '\\') {
+        const n = t[i + 1];
+        if (n !== undefined && ESC[n]) { out += c + n; i++; }
+        else if (n === "'") { out += "'"; i++; } // \' as some servers write an apostrophe
+        else if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(t.slice(i + 2, i + 6))) { out += t.slice(i, i + 6); i += 5; }
+        else out += '\\\\'; // a lone backslash (a path, \x, \') is kept as a backslash
+      } else if (c === '"') { inStr = false; out += c; }
+      else if (c < ' ') out += c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+      else out += c;
+      continue;
+    }
+    if (c === '"') { inStr = true; out += c; continue; }
+    if (c === ',') { let j = i + 1; while (j < t.length && /\s/.test(t[j])) j++; const prev = out.trimEnd().slice(-1); if ((t[j] === ']' || t[j] === '}') && prev !== '[' && prev !== '{' && prev !== ',') continue; } // trailing comma (but not a lone comma in an empty list)
+    const word = /^(-?Infinity|NaN|undefined)(?![A-Za-z0-9_])/.exec(t.slice(i, i + 10));
+    if (word) { out += 'null'; i += word[0].length - 1; continue; }
+    out += c;
+  }
+  return out;
+}
+
+function jsonProblem(t, e) {
+  const msg = e?.message ?? '';
+  const m = /position (\d+)/.exec(msg);
+  const at = m ? Number(m[1]) : null;
+  const extra = /after JSON/.test(msg);
+  const cut = !extra && (/end of JSON input/.test(msg) || (at !== null && at >= t.length - 1));
+  // The text is quoted exactly as received (the hub masks logins in it by exact match, so it must not be reshaped).
+  const shown = at !== null && at > 160 ? `...${t.slice(at - 100, at + 40)}` : t.slice(0, 200);
+  const why = cut ? ' It seems to be cut off before the end - ask the vendor whether the reply has a size limit.' : extra ? ' There is extra text after the end of the list.' : '';
+  return `The vendor's reply looks like JSON but could not be read${at !== null ? ` (problem at character ${at} of ${t.length})` : ''}.${why} Start of the problem: "${shown}"`;
+}
+
 export function parsePayload(result, { recordPath } = {}) {
   if (isObj(result) || Array.isArray(result)) return { format: 'soap-object', rows: pickRecords(result, recordPath) };
   const t = String(result ?? '').replace(/^﻿/, '').trim();
   if (!t) return { format: 'empty', rows: [] };
   if (t[0] === '{' || t[0] === '[') {
-    try { return { format: 'json', rows: pickRecords(JSON.parse(t), recordPath, { json: true }) }; } catch (e) { if (e instanceof PayloadError) throw e; }
+    let data, firstError;
+    try { data = JSON.parse(t); } catch (e) { firstError = e; }
+    // Text such as "[ERROR] Invalid login" or a CSV whose header starts with a bracket is not JSON: it goes on to the readers below, as before.
+    if (firstError && !LOOKS_JSON.test(t)) data = undefined;
+    else if (firstError) {
+      // Vendors often send JSON that is almost valid (a raw line break or tab inside a remark, NaN, a trailing comma, a stray backslash). Fix only those
+      // defects and read it again. A reply that is cut off, or broken in any other way, is reported as such: it is never guessed at and never read as CSV.
+      try { data = JSON.parse(repairJson(t)); } catch { throw new PayloadError(jsonProblem(t, firstError)); }
+    }
+    if (data !== undefined) return { format: 'json', rows: pickRecords(data, recordPath, { json: true }) };
   }
   if (t[0] === '<') return { format: 'xml', rows: pickRecords(xml.parse(t), recordPath) };
   const first = t.split(/\r?\n/, 1)[0];
