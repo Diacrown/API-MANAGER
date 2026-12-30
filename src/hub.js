@@ -995,6 +995,20 @@ export function createHub({
 
   // ---------- auto-setup ----------
   const PAGE_SIZES = new Set([10, 20, 25, 30, 50, 100, 200, 250, 500, 1000]);
+  /**
+   * Pair the configured inputs with the names the service description lists. A value always stays with its own field:
+   * first by the same name (any letter case), then by role (user name / password / token or key, judged by the credential name), then by position.
+   * The result follows the service's own order, which SOAP requires.
+   */
+  function matchParams(cfg, wsdl) {
+    const role = (name, env) => { const t = `${name ?? ''} ${env ?? ''}`.toLowerCase(); return /pass|pwd/.test(t) ? 'pass' : /user|login|uid|name/.test(t) ? 'user' : /token|key|secret|auth/.test(t) ? 'key' : null; };
+    const free = new Set(cfg.map((_, i) => i)), pick = new Map(); // wsdl index -> config index
+    const take = (wi, ci) => { pick.set(wi, ci); free.delete(ci); };
+    wsdl.forEach((w, wi) => { const ci = [...free].find((c) => (cfg[c].name ?? '').toLowerCase() === w.name.toLowerCase()); if (ci !== undefined) take(wi, ci); });
+    wsdl.forEach((w, wi) => { if (pick.has(wi)) return; const r = role(w.name); if (!r) return; const ci = [...free].find((c) => role(cfg[c].name, cfg[c].env) === r); if (ci !== undefined) take(wi, ci); });
+    wsdl.forEach((w, wi) => { if (pick.has(wi)) return; const ci = Math.min(...free); take(wi, ci); });
+    return wsdl.map((w, wi) => ({ ...cfg[pick.get(wi)], name: w.name }));
+  }
   async function autoSetup(id) {
     if (get(id).protocol === 'upload') throw new HubError('Auto-setup only applies to vendors with an API. Upload this vendor\'s stock file on the Overview tab.', 'not_applicable', 400);
     const steps = [];
@@ -1019,7 +1033,7 @@ export function createHub({
             if (w.namespace && w.namespace !== s.soap.namespace) changed.push('namespace');
             if (w.soapAction && w.soapAction !== s.soap.soapAction) changed.push('SOAPAction');
             if (w.params.length === s.params.length) {
-              const renamed = s.params.map((p, i) => ({ ...p, name: w.params[i].name }));
+              const renamed = matchParams(s.params, w.params); // in the service's own order (SOAP needs it), each value kept with its own field
               if (renamed.some((p, i) => p.name !== s.params[i].name)) changed.push('parameter names');
               patch.params = renamed;
             } else changed.push(`(WSDL lists ${w.params.length} parameter${w.params.length === 1 ? '' : 's'}${w.params.length ? `: ${w.params.map((p) => p.name).join(', ')}` : ''} but ${s.params.length} ${s.params.length === 1 ? 'is' : 'are'} configured - left unchanged)`);

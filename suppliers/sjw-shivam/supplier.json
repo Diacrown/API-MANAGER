@@ -11,7 +11,16 @@
     "soapAction": "http://tempuri.org/GetData",
     "resultElement": "GetDataResult"
   },
-  "params": [],
+  "params": [
+    {
+      "name": "UserName",
+      "env": "SJW_USERNAME"
+    },
+    {
+      "name": "Password",
+      "env": "SJW_PASSWORD"
+    }
+  ],
   "response": {
     "recordPath": null
   },
@@ -22,14 +31,15 @@
   "timeoutSeconds": 180,
   "setup": [
     {
-      "text": "Open the vendor's GetData page (the address ends sjapi.asmx?op=GetData) and note the input fields it lists (for example a user name and password, or a key). Tell the person who maintains the hub, or add them as parameters on the Connection tab with a credential name for each."
+      "text": "Open the Credentials tab and enter the user name (SJW_USERNAME) and the password (SJW_PASSWORD) the vendor gave you.",
+      "check": "credentials"
     },
     {
-      "text": "Open the Credentials tab and enter the values the vendor gave you for those fields."
-    },
-    {
-      "text": "On the Overview tab, click Run auto-setup. It reads the service description, corrects the names, tries the call and reads the stock.",
+      "text": "On the Overview tab, click Run auto-setup. It reads the service description, corrects the input names, tries the login and reads the stock.",
       "check": "live"
+    },
+    {
+      "text": "If the Read WSDL step lists different input names, or a different number of inputs, tell the person who maintains the hub (or fix them on the Connection tab, keeping SJW_USERNAME and SJW_PASSWORD as the credential names)."
     },
     {
       "text": "If auto-setup says the vendor was NOT marked live, open the Field mapping tab, map the stone id and carat columns, save, then set the status to Live."
@@ -42,8 +52,9 @@
     }
   ],
   "notes": [
-    "An ASMX web service with one operation, GetData. The vendor's address (sjapi.asmx?op=GetData) was given without any input fields or login, so no parameters are configured yet: add the inputs that the GetData page lists, each with a credential name, so the real values stay out of this file.",
-    "The namespace and SOAPAction follow the usual ASMX default (http://tempuri.org/); auto-setup reads the WSDL and corrects them if the vendor uses others.",
-    "This was written without being able to reach the vendor from where it was built, so nothing here is verified against the live service."
+    "An ASMX web service with one operation, GetData, taking a user name and a password. The values stay out of this file: they are filled in from SJW_USERNAME and SJW_PASSWORD (set them on the Credentials tab).",
+    "The input names (UserName, Password) and their order are the usual ones and have not been confirmed: the vendor's GetData page was not available when this was written. Auto-setup reads the WSDL and, if it lists exactly two inputs, takes the real names from it (in the same order: user name first, password second). If the WSDL lists a different number, the Read WSDL step names them.",
+    "The namespace and SOAPAction follow the usual ASMX default (http://tempuri.org/); auto-setup corrects them from the WSDL.",
+    "Not verified against the live service: the first auto-setup on the server is the real test."
   ]
 }

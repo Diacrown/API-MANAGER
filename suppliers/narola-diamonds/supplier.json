@@ -13,7 +13,7 @@
     "query": [
       {
         "name": "username",
-        "env": "NAROLA_USERNAME"
+        "value": "DIACROWN"
       },
       {
         "name": "Access_Key",
@@ -39,7 +39,7 @@
   "timeoutSeconds": 180,
   "setup": [
     {
-      "text": "Open the Credentials tab and enter the username (NAROLA_USERNAME) and the access key (NAROLA_ACCESS_KEY) from Narola's address.",
+      "text": "Open the Credentials tab and enter the access token from Narola's address (the Access_Key value) as NAROLA_ACCESS_KEY. There is no user name or password to enter: the user name is part of the address and is already built in.",
       "check": "credentials"
     },
     {
@@ -60,9 +60,9 @@
     }
   ],
   "notes": [
-    "Narola's address carries the username and the access key as two query parameters (?username=<user>&Access_Key=<key>). The hub keeps both out of this file: they are filled in from NAROLA_USERNAME and NAROLA_ACCESS_KEY (set them on the Credentials tab) and added to the request.",
-    "The address is https, so the key is encrypted in transit. It will still appear in the vendor's own server logs, as with any key in a URL.",
+    "Narola's address carries a user name and an access token as two query parameters (?username=<user>&Access_Key=<token>). The user name is the account name Narola assigned and is part of the address, so it is built into this file as a plain value; the access token is the only secret. The hub keeps the token out of this file: it is filled in from NAROLA_ACCESS_KEY (set it on the Credentials tab) and added to the request.",
+    "The address is https, so the token is encrypted in transit. It will still appear in the vendor's own server logs, as with any key in a URL.",
     "No vendor document was supplied, so the response layout, paging and any request limit are unknown. Auto-setup detects JSON/XML/CSV and the fields and suggests a mapping.",
-    "Not verified against the live service yet: the hub's network cannot reach the vendor from where this was built; the first auto-setup on the server is the real test."
+    "Not verified against the live service yet: the first auto-setup on the server is the real test."
   ]
 }
